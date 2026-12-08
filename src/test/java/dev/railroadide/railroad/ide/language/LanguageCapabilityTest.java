@@ -1,5 +1,6 @@
 package dev.railroadide.railroad.ide.language;
 
+import dev.railroadide.railroad.ide.WorkspaceModes;
 import dev.railroadide.railroad.ide.completion.CompletionProvider;
 import dev.railroadide.railroad.ide.completion.CompletionResult;
 import dev.railroadide.railroad.ide.language.impl.JavaLanguageSupport;
@@ -8,6 +9,7 @@ import dev.railroadide.railroad.ide.sst.document.api.DocumentUri;
 import dev.railroadide.railroad.ide.sst.provider.api.*;
 import dev.railroadide.railroad.ide.ui.codeeditor.CodeEditorConfig;
 import dev.railroadide.railroad.plugin.spi.dto.Project;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import java.lang.reflect.Proxy;
@@ -25,6 +27,11 @@ import static org.junit.jupiter.api.Assertions.*;
 public class LanguageCapabilityTest {
     @TempDir
     public Path tempDirectory;
+
+    @BeforeAll
+    public static void registerWorkspaceModes() {
+        WorkspaceModes.initialize();
+    }
 
     @Test
     public void disposingJavaLanguageSessionsDoesNotCloseTheProjectOwnedArtifactCache() {
