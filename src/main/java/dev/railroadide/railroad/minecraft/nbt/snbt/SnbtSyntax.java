@@ -1,8 +1,8 @@
 package dev.railroadide.railroad.minecraft.nbt.snbt;
 
 import dev.railroadide.railroad.localization.L18n;
+import dev.railroadide.railroad.minecraft.MinecraftReleases;
 
-import java.util.Arrays;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -61,7 +61,6 @@ public enum SnbtSyntax {
     BOOLEAN_ARRAY_ELEMENT("25w09a", "1.21.5", false);
 
     private static final Pattern SNAPSHOT = Pattern.compile("[0-9]{2}w[0-9]{2}[a-z]");
-    private static final Pattern RELEASE = Pattern.compile("[0-9]{1,9}(?:[.][0-9]{1,9})+");
 
     private final String snapshot;
     private final String release;
@@ -85,15 +84,10 @@ public enum SnbtSyntax {
         if (snapshotMatcher.lookingAt())
             return snapshotMatcher.group().compareTo(snapshot) >= 0 == added;
 
-        Matcher releaseMatcher = RELEASE.matcher(version);
-        if (releaseMatcher.lookingAt())
-            return Arrays.compare(parts(releaseMatcher.group()), parts(release)) >= 0 == added;
+        if (MinecraftReleases.startsWithRelease(version))
+            return MinecraftReleases.compare(version, release) >= 0 == added;
 
         return true;
-    }
-
-    private static int[] parts(String release) {
-        return Arrays.stream(release.split("[.]")).mapToInt(Integer::parseInt).toArray();
     }
 
     /**
