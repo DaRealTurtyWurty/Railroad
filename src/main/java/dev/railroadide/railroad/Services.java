@@ -14,7 +14,6 @@ import dev.railroadide.railroad.ide.ui.editor.EditorTabManager;
 import dev.railroadide.railroad.localization.L18n;
 import dev.railroadide.railroad.localization.Language;
 import dev.railroadide.railroad.localization.LocalizationService;
-import dev.railroadide.railroad.minecraft.json.SchemaRepository;
 import dev.railroadide.railroad.minecraft.json.SchemaService;
 import dev.railroadide.railroad.plugin.spi.inspection.LanguageInspectionProvider;
 import dev.railroadide.railroad.plugin.spi.services.*;
@@ -166,13 +165,12 @@ public class Services {
     public static final BreakpointService BREAKPOINT_SERVICE = new BreakpointService();
 
     /**
-     * Provides the schemas of Minecraft's JSON files, which are downloaded when they are first needed.
+     * Provides the schemas and IDs of Minecraft's JSON files, which are downloaded when they are first needed.
      */
     public static final SchemaService MINECRAFT_SCHEMAS = new SchemaService(
-        new SchemaRepository(
-            Railroad.HTTP_CLIENT,
-            "https://api.spyglassmc.com/vanilla-mcdoc/symbols",
-            ConfigHandler.getConfigDirectory().resolve("minecraft/schemas")),
+        Railroad.HTTP_CLIENT,
+        "https://api.spyglassmc.com",
+        ConfigHandler.getConfigDirectory().resolve("minecraft/schemas"),
         InstantSource.system());
 
     /**

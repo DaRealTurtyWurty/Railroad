@@ -9,6 +9,7 @@ import java.io.Reader;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -70,7 +71,7 @@ public final class SchemaLoader {
             case "byte", "short", "int", "long" -> readNumeric(json, true);
             case "float", "double" -> readNumeric(json, false);
             case "int_array" -> new SchemaType.ListOf(new SchemaType.Numeric(true, null, null));
-            case "string" -> new SchemaType.Text(readRegistry(json));
+            case "string" -> readText(json);
             case "literal" -> new SchemaType.Literal(json.getAsJsonObject("value").getAsJsonPrimitive("value"), null);
 
             case "enum" -> {
@@ -152,9 +153,9 @@ public final class SchemaLoader {
         return literal.getAsJsonObject("value").get("value").getAsString();
     }
 
-    private static @Nullable String readRegistry(JsonObject json) {
+    private static SchemaType readText(JsonObject json) {
         if (!json.has("attributes"))
-            return null;
+            return new SchemaType.Text(null);
 
         for (JsonElement element : json.getAsJsonArray("attributes")) {
             JsonObject attribute = element.getAsJsonObject();
@@ -162,14 +163,19 @@ public final class SchemaLoader {
                 continue;
 
             JsonObject value = attribute.getAsJsonObject("value");
-            if (value.get("kind").getAsString().equals("tree")) {
-                value = value.getAsJsonObject("values").getAsJsonObject("registry");
-            }
+            if (!value.get("kind").getAsString().equals("tree"))
+                return new SchemaType.Text(readLiteral(value));
 
-            return readLiteral(value);
+            JsonObject values = value.getAsJsonObject("values");
+            if (!values.has("registry") || values.has("definition") || values.has("path"))
+                return new SchemaType.Text(null);
+
+            return new SchemaType.Text(readLiteral(values.getAsJsonObject("registry")), values.has("tags")
+                ? SchemaType.Tags.valueOf(readLiteral(values.getAsJsonObject("tags")).toUpperCase(Locale.ROOT))
+                : SchemaType.Tags.NONE);
         }
 
-        return null;
+        return new SchemaType.Text(null);
     }
 
     private static @Nullable String readString(JsonObject json, String name) {

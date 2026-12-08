@@ -228,7 +228,7 @@ public class LineEditingTest {
     private CodeEditorPane open(Path file) {
         var project = new RailroadProject(directory, "Line editing", new WritableImage(1, 1));
         return new CodeEditorPane(project, DocumentId.create(), file,
-            new CodeEditorConfig("test", null, null, null, null, null, null, null, new JavaEditorFeatures(),
+            new CodeEditorConfig("test", null, null, null, null, null, null, null, null, new JavaEditorFeatures(),
                 CancellationToken.none()));
     }
 

@@ -2,6 +2,7 @@ package dev.railroadide.railroad.ide.sst.provider.api;
 
 import dev.railroadide.railroad.ide.completion.CompletionProvider;
 import dev.railroadide.railroad.ide.diagnostics.DiagnosticsProvider;
+import dev.railroadide.railroad.ide.hover.HoverProvider;
 import dev.railroadide.railroad.ide.signature.SignatureHelpProvider;
 
 /**
@@ -23,6 +24,10 @@ public final class SstCapabilities {
      */
     public static final CapabilityKey<SignatureHelpProvider> SIGNATURE_HELP = new CapabilityKey<>(
         "railroad:signature-help", SignatureHelpProvider.class);
+    /**
+     * Describes the text under the mouse.
+     */
+    public static final CapabilityKey<HoverProvider> HOVER = new CapabilityKey<>("railroad:hover", HoverProvider.class);
     /**
      * Parses captured text into an immutable syntax tree.
      */

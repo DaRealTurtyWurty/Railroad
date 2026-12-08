@@ -6,6 +6,7 @@ import dev.railroadide.railroad.ide.sst.document.api.DocumentSnapshot;
 import dev.railroadide.railroad.ide.sst.document.api.TextDocumentSnapshot;
 import dev.railroadide.railroad.minecraft.json.FileSchema;
 import dev.railroadide.railroad.minecraft.json.SchemaMember;
+import dev.railroadide.railroad.minecraft.json.SchemaType;
 import org.jetbrains.annotations.Nullable;
 
 import java.nio.file.Path;
@@ -19,6 +20,9 @@ import java.util.function.Function;
  * Completes property names and values in JSON files that have a known schema.
  */
 public final class JsonCompletionProvider implements CompletionProvider {
+    private static final List<CompletionItem> BOOLEANS = List.of(CompletionItem.keyword("true"),
+        CompletionItem.keyword("false"));
+
     private final Function<Path, Optional<FileSchema>> schemas;
 
     /**
@@ -32,7 +36,11 @@ public final class JsonCompletionProvider implements CompletionProvider {
 
     @Override
     public boolean shouldTrigger(String linePrefix, String insertedText) {
-        return insertedText.equals("\"") || insertedText.equals(":") || insertedText.equals("/");
+        return switch (insertedText) {
+            case "\"", ":", "/", "#" -> true;
+            case "t", "f" -> linePrefix.stripTrailing().endsWith(":");
+            default -> false;
+        };
     }
 
     @Override
@@ -45,12 +53,24 @@ public final class JsonCompletionProvider implements CompletionProvider {
             return null;
 
         List<JsonNode> path = root.pathTo(triggerAt + 1);
-        if (path.isEmpty() || !(path.getLast() instanceof JsonNode.StringNode string))
+        if (path.isEmpty())
+            return null;
+
+        if (path.getLast() instanceof JsonNode.WordNode word)
+            return document.uri().filePath().flatMap(schemas).filter(schema -> acceptsBoolean(schema, path))
+                .map(_ -> new CompletionResult(word.start(), BOOLEANS))
+                .orElse(null);
+
+        if (!(path.getLast() instanceof JsonNode.StringNode string))
             return null;
 
         return document.uri().filePath().flatMap(schemas)
             .map(schema -> new CompletionResult(string.start() + 1, items(schema, path, string)))
             .orElse(null);
+    }
+
+    private static boolean acceptsBoolean(FileSchema schema, List<JsonNode> path) {
+        return schema.resolver().formsAt(schema.rootType(), path).stream().anyMatch(SchemaType.Bool.class::isInstance);
     }
 
     private static List<CompletionItem> items(FileSchema schema, List<JsonNode> path, JsonNode.StringNode string) {

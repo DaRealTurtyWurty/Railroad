@@ -3,6 +3,7 @@ package dev.railroadide.railroad.ide.language.impl;
 import dev.railroadide.railroad.Services;
 import dev.railroadide.railroad.ide.completion.JsonCompletionProvider;
 import dev.railroadide.railroad.ide.diagnostics.JsonDiagnosticsProvider;
+import dev.railroadide.railroad.ide.hover.JsonHoverProvider;
 import dev.railroadide.railroad.ide.language.BaseLanguageSupport;
 import dev.railroadide.railroad.ide.language.EditorOpenView;
 import dev.railroadide.railroad.ide.language.LanguageCapabilities;
@@ -20,7 +21,8 @@ import java.util.Set;
 import java.util.function.Function;
 
 /**
- * Provides JSON text editing with syntax highlighting and errors, and completion and warnings in Minecraft files.
+ * Provides JSON text editing with syntax highlighting and errors, and completion, warnings and
+ * descriptions in Minecraft files.
  */
 public final class JsonLanguageSupport extends BaseLanguageSupport {
     /**
@@ -54,11 +56,13 @@ public final class JsonLanguageSupport extends BaseLanguageSupport {
             .add(LanguageCapabilities.HIGHLIGHTING, JsonSyntaxHighlighting::computeHighlighting)
             .add(SstCapabilities.COMPLETION, new JsonCompletionProvider(schemas))
             .add(SstCapabilities.DIAGNOSTICS, new JsonDiagnosticsProvider(schemas))
+            .add(SstCapabilities.HOVER, new JsonHoverProvider(schemas))
             .build());
     }
 
     @Override
     public Set<CapabilityKey<?>> supportedCapabilities() {
-        return Set.of(LanguageCapabilities.HIGHLIGHTING, SstCapabilities.COMPLETION, SstCapabilities.DIAGNOSTICS);
+        return Set.of(LanguageCapabilities.HIGHLIGHTING, SstCapabilities.COMPLETION, SstCapabilities.DIAGNOSTICS,
+            SstCapabilities.HOVER);
     }
 }

@@ -1,52 +1,88 @@
 package dev.railroadide.railroad.minecraft.json;
 
-import dev.railroadide.railroad.Railroad;
+import com.google.gson.Gson;
+import com.google.gson.reflect.TypeToken;
+import okhttp3.OkHttpClient;
 
-import java.io.IOException;
-import java.time.Duration;
-import java.time.Instant;
+import java.io.Reader;
+import java.nio.file.Path;
 import java.time.InstantSource;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.regex.Pattern;
 
 /**
- * Keeps the schemas of Minecraft's JSON files in memory and updates them in the background.
+ * Provides the schemas of Minecraft's JSON files and the IDs that they can use. Both are downloaded in the background
+ * when they are first requested.
  */
 public final class SchemaService {
-    private static final Duration UPDATE_INTERVAL = Duration.ofDays(1);
-    private static final Duration RETRY_DELAY = Duration.ofMinutes(5);
+    private static final Pattern VERSION = Pattern.compile("[0-9][0-9A-Za-z._-]*");
+    private static final TypeToken<Map<String, Set<String>>> REGISTRIES = new TypeToken<>() {
+    };
 
-    private final SchemaRepository repository;
+    private final OkHttpClient client;
+    private final String url;
+    private final Path folder;
     private final InstantSource clock;
     private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
-    private Instant nextUpdate = Instant.MIN;
-    private volatile Optional<MinecraftSchemas> schemas = Optional.empty();
+    private final DownloadedData<MinecraftSchemas> schemas;
+    private final Map<String, DownloadedData<Map<String, Set<String>>>> registries = new ConcurrentHashMap<>();
 
     /**
-     * Creates a service. This does not load anything until the schemas are first requested.
+     * Creates a service. This does not load anything.
      *
-     * @param repository source of the schemas
+     * @param client client to download with
+     * @param url address of the Spyglass API, without a slash at the end
+     * @param folder folder for saved copies
      * @param clock clock that decides when to look for an update
      */
-    public SchemaService(SchemaRepository repository, InstantSource clock) {
-        this.repository = repository;
+    public SchemaService(OkHttpClient client, String url, Path folder, InstantSource clock) {
+        this.client = client;
+        this.url = url;
+        this.folder = folder;
         this.clock = clock;
+        this.schemas = new DownloadedData<>(new DownloadedFile<>(client, url + "/vanilla-mcdoc/symbols", folder,
+            "symbols", SchemaLoader::load), clock, this::notifyListeners);
     }
 
     /**
-     * Gets the newest schemas that are loaded, without waiting. If an update is due, this also starts one in the
-     * background: a day after the last successful one, or a few minutes after a failed one.
+     * Gets the newest schemas that are loaded, without waiting.
      *
      * @return loaded schemas, or an empty optional if none are loaded yet
      */
     public Optional<MinecraftSchemas> schemas() {
-        startUpdateIfDue();
-        return schemas;
+        return schemas.get();
     }
 
     /**
-     * Adds a listener that is called whenever newer schemas are loaded.
+     * Gets the IDs in each registry of a Minecraft version, without waiting. This also includes resources such as
+     * {@code model} and tags such as {@code tag/item}.
+     *
+     * @param version ID of a Minecraft version
+     * @return IDs without their {@code minecraft} namespace by registry, or an empty map if none are loaded yet
+     */
+    public Map<String, Set<String>> registries(String version) {
+        if (!VERSION.matcher(version).matches())
+            return Map.of();
+
+        return registries.computeIfAbsent(version, this::createRegistries).get().orElse(Map.of());
+    }
+
+    private DownloadedData<Map<String, Set<String>>> createRegistries(String version) {
+        return new DownloadedData<>(new DownloadedFile<>(client, url + "/mcje/versions/" + version + "/registries",
+            folder.resolve("registries"), version, SchemaService::loadRegistries), clock, this::notifyListeners);
+    }
+
+    private static Map<String, Set<String>> loadRegistries(Reader reader) {
+        return Map.copyOf(new Gson().fromJson(reader, REGISTRIES));
+    }
+
+    /**
+     * Adds a listener that is called whenever newer schemas or IDs are loaded.
      *
      * @param listener listener to call on a background thread
      */
@@ -63,44 +99,7 @@ public final class SchemaService {
         listeners.remove(listener);
     }
 
-    private synchronized void startUpdateIfDue() {
-        if (clock.instant().isBefore(nextUpdate))
-            return;
-
-        nextUpdate = Instant.MAX;
-        Thread.ofVirtual().name("railroad-minecraft-schemas").start(this::update);
-    }
-
-    private void update() {
-        Duration delay = RETRY_DELAY;
-        try {
-            if (schemas.isEmpty()) {
-                readSaved();
-            }
-
-            repository.download().ifPresent(this::replaceSchemas);
-            delay = UPDATE_INTERVAL;
-        } catch (IOException exception) {
-            Railroad.LOGGER.warn("Failed to update the Minecraft schemas", exception);
-        } finally {
-            scheduleNextUpdate(delay);
-        }
-    }
-
-    private void readSaved() {
-        try {
-            repository.read().ifPresent(this::replaceSchemas);
-        } catch (IOException exception) {
-            Railroad.LOGGER.warn("Failed to read the saved Minecraft schemas", exception);
-        }
-    }
-
-    private void replaceSchemas(MinecraftSchemas loaded) {
-        schemas = Optional.of(loaded);
+    private void notifyListeners() {
         listeners.forEach(Runnable::run);
-    }
-
-    private synchronized void scheduleNextUpdate(Duration delay) {
-        nextUpdate = clock.instant().plus(delay);
     }
 }

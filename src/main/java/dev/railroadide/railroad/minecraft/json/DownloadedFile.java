@@ -12,44 +12,57 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.Optional;
+import java.util.function.Function;
 
 /**
- * Downloads the schemas of Minecraft's JSON files and keeps a copy on disk.
+ * Downloads a JSON file and keeps a copy on disk.
+ *
+ * @param <T> contents of the file
  */
-public final class SchemaRepository {
+public final class DownloadedFile<T> {
     private final OkHttpClient client;
     private final String url;
     private final Path folder;
-    private final Path schemaFile;
+    private final Function<Reader, T> loader;
+    private final Path savedFile;
     private final Path etagFile;
 
     /**
-     * Creates a repository. This does not access the network or the folder.
+     * Creates a file. This does not access the network or the folder.
      *
      * @param client client to download with
-     * @param url address of the compiled vanilla-mcdoc symbols
+     * @param url address of the file
      * @param folder folder for the saved copy, which is created by the first download
+     * @param name name of the saved copy without its extension
+     * @param loader reads the contents, and can throw any runtime exception if they are not valid
      */
-    public SchemaRepository(OkHttpClient client, String url, Path folder) {
+    public DownloadedFile(
+        OkHttpClient client,
+        String url,
+        Path folder,
+        String name,
+        Function<Reader, T> loader
+    ) {
         this.client = client;
         this.url = url;
         this.folder = folder;
-        this.schemaFile = folder.resolve("symbols.json");
-        this.etagFile = folder.resolve("symbols.etag");
+        this.loader = loader;
+        this.savedFile = folder.resolve(name + ".json");
+        this.etagFile = folder.resolve(name + ".etag");
     }
 
     /**
      * Reads the saved copy. If it is damaged, the next download fetches it again even if the server has nothing newer.
      *
-     * @return saved schemas, or an empty optional if none have been downloaded
+     * @return saved contents, or an empty optional if none have been downloaded
      * @throws IOException if the copy cannot be read or is not valid
      */
-    public Optional<MinecraftSchemas> read() throws IOException {
-        if (Files.notExists(schemaFile))
+    public Optional<T> read() throws IOException {
+        if (Files.notExists(savedFile))
             return Optional.empty();
 
         try {
-            return Optional.of(load(schemaFile));
+            return Optional.of(load(savedFile));
         } catch (IOException exception) {
             Files.deleteIfExists(etagFile);
             throw exception;
@@ -57,18 +70,18 @@ public final class SchemaRepository {
     }
 
     /**
-     * Downloads the schemas and saves them, unless the saved copy is already the newest. If the download fails or is
-     * not valid, the saved schemas stay as they are.
+     * Downloads the file and saves it, unless the saved copy is already the newest. If the download fails or is
+     * not valid, the saved copy stays as it is.
      *
-     * @return downloaded schemas, or an empty optional if the saved copy is the newest
-     * @throws IOException if the schemas cannot be downloaded, read or saved
+     * @return downloaded contents, or an empty optional if the saved copy is the newest
+     * @throws IOException if the file cannot be downloaded, read or saved
      */
-    public Optional<MinecraftSchemas> download() throws IOException {
+    public Optional<T> download() throws IOException {
         Request.Builder request = new Request.Builder()
             .url(url)
             .header("User-Agent",
                 "Railroad-Team/" + Services.APPLICATION_INFO.getName() + " v" + Services.APPLICATION_INFO.getVersion());
-        if (Files.exists(schemaFile) && Files.exists(etagFile)) {
+        if (Files.exists(savedFile) && Files.exists(etagFile)) {
             request.header("If-None-Match", Files.readString(etagFile));
         }
 
@@ -83,16 +96,16 @@ public final class SchemaRepository {
         }
     }
 
-    private MinecraftSchemas save(Response response) throws IOException {
+    private T save(Response response) throws IOException {
         Files.createDirectories(folder);
-        Path temporary = Files.createTempFile(folder, "symbols", ".tmp");
+        Path temporary = Files.createTempFile(folder, "download", ".tmp");
         try {
             try (InputStream body = response.body().byteStream()) {
                 Files.copy(body, temporary, StandardCopyOption.REPLACE_EXISTING);
             }
 
-            MinecraftSchemas schemas = load(temporary);
-            Files.move(temporary, schemaFile, StandardCopyOption.REPLACE_EXISTING);
+            T contents = load(temporary);
+            Files.move(temporary, savedFile, StandardCopyOption.REPLACE_EXISTING);
 
             String etag = response.header("ETag");
             if (etag == null) {
@@ -101,17 +114,17 @@ public final class SchemaRepository {
                 Files.writeString(etagFile, etag);
             }
 
-            return schemas;
+            return contents;
         } finally {
             Files.deleteIfExists(temporary);
         }
     }
 
-    private static MinecraftSchemas load(Path file) throws IOException {
+    private T load(Path file) throws IOException {
         try (Reader reader = Files.newBufferedReader(file)) {
-            return SchemaLoader.load(reader);
+            return loader.apply(reader);
         } catch (RuntimeException exception) {
-            throw new IOException("Could not read the schemas in " + file, exception);
+            throw new IOException("Could not read the contents of " + file, exception);
         }
     }
 }

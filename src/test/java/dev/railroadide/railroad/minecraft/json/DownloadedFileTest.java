@@ -24,13 +24,13 @@ import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-public class SchemaRepositoryTest {
+public class DownloadedFileTest {
     @TempDir
     private Path directory;
     private Path folder;
     private HttpServer server;
     private OkHttpClient client;
-    private SchemaRepository repository;
+    private DownloadedFile<MinecraftSchemas> file;
 
     private volatile int status = 200;
     private volatile String body = schemas("First");
@@ -51,10 +51,10 @@ public class SchemaRepositoryTest {
 
         folder = directory.resolve("minecraft/schemas");
         client = new OkHttpClient();
-        repository = new SchemaRepository(client,
+        file = new DownloadedFile<>(client,
             "http://" + server.getAddress().getAddress().getHostAddress() + ":" + server.getAddress().getPort()
                 + "/symbols",
-            folder);
+            folder, "symbols", SchemaLoader::load);
     }
 
     @AfterEach
@@ -66,13 +66,13 @@ public class SchemaRepositoryTest {
 
     @Test
     public void readsNothingBeforeTheFirstDownload() throws IOException {
-        assertEquals(Optional.empty(), repository.read());
+        assertEquals(Optional.empty(), file.read());
     }
 
     @Test
     public void keepsWhatItDownloads() throws IOException {
-        assertEquals(Set.of("First"), types(repository.download()));
-        assertEquals(Set.of("First"), types(repository.read()));
+        assertEquals(Set.of("First"), types(file.download()));
+        assertEquals(Set.of("First"), types(file.read()));
         assertNull(requestedEtag);
         assertTrue(String.valueOf(userAgent).contains("Railroad"), userAgent);
         assertEquals(Set.of("symbols.json", "symbols.etag"), files());
@@ -80,77 +80,77 @@ public class SchemaRepositoryTest {
 
     @Test
     public void downloadsAgainOnlyAfterAChange() throws IOException {
-        repository.download();
+        file.download();
 
-        assertEquals(Optional.empty(), repository.download());
+        assertEquals(Optional.empty(), file.download());
         assertEquals("W/\"1\"", requestedEtag);
-        assertEquals(Set.of("First"), types(repository.read()));
+        assertEquals(Set.of("First"), types(file.read()));
 
         body = schemas("Second");
         etag = "W/\"2\"";
-        assertEquals(Set.of("Second"), types(repository.download()));
-        assertEquals(Set.of("Second"), types(repository.read()));
-        assertEquals(Optional.empty(), repository.download());
+        assertEquals(Set.of("Second"), types(file.download()));
+        assertEquals(Set.of("Second"), types(file.read()));
+        assertEquals(Optional.empty(), file.download());
         assertEquals("W/\"2\"", requestedEtag);
     }
 
     @Test
     public void keepsTheOldSchemasWhenTheNewOnesCannotBeRead() throws IOException {
-        repository.download();
+        file.download();
         etag = "W/\"2\"";
 
         for (String unreadable : new String[]{"", "[]", "{}", "{\"mcdoc\": ", "{\"mcdoc\": {\"First\": {}}}"}) {
             body = unreadable;
-            assertThrows(IOException.class, repository::download, unreadable);
+            assertThrows(IOException.class, file::download, unreadable);
             assertEquals("W/\"1\"", requestedEtag, unreadable);
-            assertEquals(Set.of("First"), types(repository.read()), unreadable);
+            assertEquals(Set.of("First"), types(file.read()), unreadable);
             assertEquals(Set.of("symbols.json", "symbols.etag"), files(), unreadable);
         }
     }
 
     @Test
     public void keepsTheOldSchemasWhenTheServerFails() throws IOException {
-        repository.download();
+        file.download();
         etag = "W/\"2\"";
         status = 503;
 
-        assertThrows(IOException.class, repository::download);
-        assertEquals(Set.of("First"), types(repository.read()));
+        assertThrows(IOException.class, file::download);
+        assertEquals(Set.of("First"), types(file.read()));
 
         server.stop(0);
         client.connectionPool().evictAll();
-        assertThrows(IOException.class, repository::download);
-        assertEquals(Set.of("First"), types(repository.read()));
+        assertThrows(IOException.class, file::download);
+        assertEquals(Set.of("First"), types(file.read()));
     }
 
     @Test
     public void replacesADamagedFile() throws IOException {
-        repository.download();
+        file.download();
         Files.writeString(folder.resolve("symbols.json"), "{\"mcdoc\": ");
 
-        assertThrows(IOException.class, repository::read);
-        assertEquals(Set.of("First"), types(repository.download()));
+        assertThrows(IOException.class, file::read);
+        assertEquals(Set.of("First"), types(file.download()));
         assertNull(requestedEtag);
-        assertEquals(Set.of("First"), types(repository.read()));
+        assertEquals(Set.of("First"), types(file.read()));
     }
 
     @Test
     public void replacesADeletedFile() throws IOException {
-        repository.download();
+        file.download();
         Files.delete(folder.resolve("symbols.json"));
 
-        assertEquals(Set.of("First"), types(repository.download()));
+        assertEquals(Set.of("First"), types(file.download()));
         assertNull(requestedEtag);
     }
 
     @Test
     public void forgetsTheEtagOfOlderSchemas() throws IOException {
-        repository.download();
+        file.download();
         body = schemas("Second");
         etag = null;
 
-        assertEquals(Set.of("Second"), types(repository.download()));
-        assertEquals(Set.of("Second"), types(repository.download()));
+        assertEquals(Set.of("Second"), types(file.download()));
+        assertEquals(Set.of("Second"), types(file.download()));
         assertNull(requestedEtag);
     }
 

@@ -10,18 +10,32 @@ import java.util.*;
  */
 public final class SchemaResolver {
     private static final DispatchKey EVERY_ENTRY = new DispatchKey.Fixed("%fallback");
+    private static final Set<String> PACK_REGISTRIES = Set.of("structure", "texture");
 
     private final MinecraftSchemas schemas;
+    private final Map<String, Set<String>> registries;
     private final String release;
 
     /**
-     * Creates a resolver for a release.
+     * Creates a resolver for a release whose IDs are not known.
      *
      * @param schemas schemas to look in
      * @param release ID of a release, or of a preview to treat as its release
      */
     public SchemaResolver(MinecraftSchemas schemas, String release) {
+        this(schemas, Map.of(), release);
+    }
+
+    /**
+     * Creates a resolver for a release.
+     *
+     * @param schemas schemas to look in
+     * @param registries IDs in each registry of the release, without their {@code minecraft} namespace
+     * @param release ID of a release, or of a preview to treat as its release
+     */
+    public SchemaResolver(MinecraftSchemas schemas, Map<String, Set<String>> registries, String release) {
         this.schemas = schemas;
+        this.registries = registries;
         this.release = release;
     }
 
@@ -68,10 +82,24 @@ public final class SchemaResolver {
     }
 
     /**
-     * Lists the known strings that a node can be. These are the fixed values in the schema, and the IDs of the types
-     * if the node decides what the rest of its object contains, such as the type of a recipe. For the name of a
-     * property, these are the names that the author can choose, which does not include the properties listed by
-     * {@link #fields}.
+     * Lists the forms that a node can take, with everything that they refer to looked up.
+     *
+     * @param rootType type of the whole document
+     * @param path nodes from the root of the document to the node
+     * @return types other than references, dispatches, unions and filled in templates, or an empty list if none are
+     *         known
+     * @throws IllegalArgumentException if a part of the schema is limited to some releases and the ID given to this
+     *             resolver does not start with a release number
+     */
+    public List<SchemaType> formsAt(SchemaType rootType, List<JsonNode> path) {
+        return forms(typeAt(rootType, path), new Position(path, nameOf(path)));
+    }
+
+    /**
+     * Lists the known strings that a node can be. These are the fixed values in the schema, the IDs and tags that fit,
+     * and the IDs of the types if the node decides what the rest of its object contains, such as the type of a recipe.
+     * For the name of a property, these are the names that the author can choose, which does not include the properties
+     * listed by {@link #fields}.
      *
      * @param rootType type of the whole document
      * @param path nodes from the root of the document to the node
@@ -81,15 +109,46 @@ public final class SchemaResolver {
      */
     public List<String> choices(SchemaType rootType, List<JsonNode> path) {
         List<String> choices = new ArrayList<>();
-        for (SchemaType form : forms(typeAt(rootType, path), new Position(path, nameOf(path)))) {
+        for (SchemaType form : formsAt(rootType, path)) {
             if (form instanceof SchemaType.Literal literal && literal.value().isString()) {
                 choices.add(literal.value().getAsString());
-            } else if (form instanceof SchemaType.Text(String registry) && registry != null) {
+            } else if (form instanceof SchemaType.Text text && text.registry() != null) {
+                choices.addAll(registryIds(text));
                 choices.addAll(typeIds(rootType, path));
             }
         }
 
         return choices;
+    }
+
+    private List<String> registryIds(SchemaType.Text text) {
+        List<String> ids = new ArrayList<>();
+        if (text.tags() == SchemaType.Tags.NONE || text.tags() == SchemaType.Tags.ALLOWED) {
+            registries.getOrDefault(text.registry(), Set.of()).forEach(id -> ids.add("minecraft:" + id));
+        }
+
+        if (text.tags() != SchemaType.Tags.NONE) {
+            String prefix = text.tags() == SchemaType.Tags.IMPLICIT ? "minecraft:" : "#minecraft:";
+            registries.getOrDefault("tag/" + text.registry(), Set.of()).forEach(id -> ids.add(prefix + id));
+        }
+
+        return ids;
+    }
+
+    /**
+     * Checks whether a registry lacks a vanilla ID. This only knows the registries that are part of the game's code,
+     * because data packs and resource packs can add IDs to the others.
+     *
+     * @param registry name of a registry, such as {@code item}
+     * @param id ID to look for, with or without a namespace
+     * @return whether the ID has the {@code minecraft} namespace or none, and is not in the registry
+     */
+    public boolean isMissingId(String registry, String id) {
+        Set<String> ids = registries.get(registry);
+        String name = withoutNamespace(id);
+        return ids != null && !ids.isEmpty() && !name.contains(":") && !ids.contains(name)
+            && !PACK_REGISTRIES.contains(registry)
+            && !schemas.dispatchers().getOrDefault("minecraft:resource", Map.of()).containsKey(registry);
     }
 
     /**
@@ -113,6 +172,61 @@ public final class SchemaResolver {
         }
 
         return object.properties().stream().filter(property -> !names.contains(property.key().value())).toList();
+    }
+
+    /**
+     * Finds the required properties that an object does not have. If the object can take several forms, these are only
+     * the ones that all of them require.
+     *
+     * @param rootType type of the whole document
+     * @param path nodes from the root of the document to the object
+     * @return names in the order of the schema, or an empty list if the path does not end at an object
+     * @throws IllegalArgumentException if a part of the schema is limited to some releases and the ID given to this
+     *             resolver does not start with a release number
+     */
+    public List<String> missingProperties(SchemaType rootType, List<JsonNode> path) {
+        if (path.isEmpty() || !(path.getLast() instanceof JsonNode.ObjectNode object))
+            return List.of();
+
+        Set<String> present = new HashSet<>();
+        for (JsonNode.Property property : object.properties()) {
+            present.add(property.key().value());
+        }
+
+        return requiredNames(typeAt(rootType, path), new Position(path, nameOf(path))).stream()
+            .filter(name -> !present.contains(name)).toList();
+    }
+
+    private Set<String> requiredNames(SchemaType type, Position position) {
+        Set<String> shared = null;
+        for (SchemaType form : forms(type, position)) {
+            if (form instanceof SchemaType.Any)
+                return Set.of();
+
+            if (form instanceof SchemaType.Struct(List<SchemaMember> members)) {
+                Set<String> names = requiredNames(members, position);
+                if (shared == null) {
+                    shared = names;
+                } else {
+                    shared.retainAll(names);
+                }
+            }
+        }
+
+        return shared == null ? Set.of() : shared;
+    }
+
+    private Set<String> requiredNames(List<SchemaMember> members, Position position) {
+        Set<String> names = new LinkedHashSet<>();
+        for (SchemaMember member : members) {
+            if (member instanceof SchemaMember.Field field && !field.optional() && field.versions().contains(release)) {
+                names.add(field.key());
+            } else if (member instanceof SchemaMember.Spread spread && spread.versions().contains(release)) {
+                names.addAll(requiredNames(spread.type(), position));
+            }
+        }
+
+        return names;
     }
 
     private boolean acceptsAnyName(SchemaType type, Position position) {

@@ -250,6 +250,26 @@
     -fx-border-color: -color-border-default;
 }
 
+.hover-container {
+    -fx-background-color: -color-surface-panel;
+    -fx-padding: 6px 8px;
+    -fx-spacing: 4px;
+    -fx-max-width: 480px;
+    -fx-background-radius: 6px;
+    -fx-border-radius: 6px;
+    -fx-border-color: -color-border-default;
+}
+
+.hover-title {
+    -fx-font-family: "JetBrains Mono";
+    -fx-font-weight: bold;
+    -fx-text-fill: -color-fg-default;
+}
+
+.hover-text {
+    -fx-text-fill: -color-fg-muted;
+}
+
 .navigation-message {
     -fx-background-color: rgba(40, 40, 40, 0.95);
     -fx-text-fill: white;

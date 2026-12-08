@@ -949,7 +949,7 @@ public class CodeEditorFeaturesTest {
     private CodeEditorPane open(Path file, EditorFeatures features, CancellationToken lifetime) {
         var project = new RailroadProject(directory, "Editor features", new WritableImage(1, 1));
         return new CodeEditorPane(project, DocumentId.create(), file,
-            new CodeEditorConfig("test", null, null, null, null, null, null, null, features, lifetime));
+            new CodeEditorConfig("test", null, null, null, null, null, null, null, null, features, lifetime));
     }
 
     private static void pressEnter(CodeEditorPane editor) {

@@ -82,10 +82,30 @@ public class ResourceTypesTest {
     }
 
     @Test
+    public void findsTags() {
+        assertEquals("tag/item", find("26.1", "data/mymod/tags/item/swords.json"));
+        assertEquals("tag/item", find("26.1", "data/mymod/tags/item/tools/swords.json"));
+        assertEquals("tag/worldgen/biome", find("26.1", "data/mymod/tags/worldgen/biome/has_structure/hut.json"));
+        assertEquals("tag/worldgen/biome", find("1.20.1", "data/mymod/tags/worldgen/biome/cold.json"));
+        assertEquals("tag/damage_type", find("1.20.1", "data/mymod/tags/damage_type/fire.json"));
+        for (String type : List.of("block", "entity_type", "fluid", "function", "game_event", "item")) {
+            assertEquals("tag/" + type, find("1.20.6", "data/mymod/tags/" + type + "s/a.json"));
+            assertEquals("tag/" + type, find("1.21", "data/mymod/tags/" + type + "/a.json"));
+        }
+    }
+
+    @Test
+    public void namesOnlyResources() {
+        assertTrue(ResourceTypes.nameOf(new SchemaType.Any()).isEmpty());
+        assertTrue(ResourceTypes.nameOf(new SchemaType.Dispatch("other", new DispatchKey.Fixed("recipe"))).isEmpty());
+    }
+
+    @Test
     public void findsNothingForOtherFiles() {
         for (String file : List.of("package.json", "data/recipe.json", "data/mymod/recipe.json",
             "src/main/resources/fabric.mod.json", "data/mymod/recipe/sword.txt", "data/mymod/recipe_notes/sword.json",
-            "assets/mymod/recipe/sword.json", "data/mymod/models/sword.json", "data/mymod/tags/item/swords.json")) {
+            "assets/mymod/recipe/sword.json", "data/mymod/models/sword.json", "data/mymod/tags/swords.json",
+            "assets/mymod/tags/item/swords.json")) {
             assertNull(find("26.1", file), file);
         }
     }
@@ -97,11 +117,8 @@ public class ResourceTypesTest {
     }
 
     private static @Nullable String find(String release, String file) {
-        return ResourceTypes.find(SCHEMAS, release, Path.of(file)).map(type -> {
-            SchemaType.Dispatch dispatch = assertInstanceOf(SchemaType.Dispatch.class, type);
-            assertEquals("minecraft:resource", dispatch.registry());
-            return assertInstanceOf(DispatchKey.Fixed.class, dispatch.key()).name();
-        }).orElse(null);
+        return ResourceTypes.find(SCHEMAS, release, Path.of(file))
+            .map(type -> ResourceTypes.nameOf(type).orElseThrow()).orElse(null);
     }
 
     private static MinecraftSchemas schemas() {
@@ -114,6 +131,8 @@ public class ResourceTypesTest {
 
         types.put("equipment", new SchemaVariant(new SchemaType.Any(), new SchemaVersionRange("1.21.2", null)));
         types.put("item_definition", new SchemaVariant(new SchemaType.Any(), new SchemaVersionRange("1.21.4", null)));
-        return new MinecraftSchemas(Map.of(), Map.of("minecraft:resource", types));
+        return new MinecraftSchemas(
+            Map.of("::java::data::tag::Tag", new SchemaVariant(new SchemaType.Any(), SchemaVersionRange.ALL)),
+            Map.of("minecraft:resource", types));
     }
 }

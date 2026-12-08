@@ -11,6 +11,8 @@ import dev.railroadide.railroad.ide.diagnostics.DiagnosticsProvider;
 import dev.railroadide.railroad.ide.diagnostics.EditorDiagnostic;
 import dev.railroadide.railroad.ide.diagnostics.EditorDiagnostic.TextEditorDiagnostic;
 import dev.railroadide.railroad.ide.signature.SignatureHelp;
+import dev.railroadide.railroad.ide.hover.HoverInfo;
+import dev.railroadide.railroad.ide.hover.HoverProvider;
 import dev.railroadide.railroad.ide.signature.SignatureHelpProvider;
 import dev.railroadide.railroad.ide.sst.document.api.*;
 import dev.railroadide.railroad.ide.sst.provider.api.*;
@@ -82,7 +84,8 @@ import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
- * Provides a text editor with configurable highlighting, completion, diagnostics, and signature help.
+ * Provides a text editor with configurable highlighting, completion, diagnostics, signature help, and hover
+ * descriptions.
  * Language-specific decorations and typing rules come from the configured {@link EditorFeatures}.
  */
 public class CodeEditorPane extends TextEditorPane {
@@ -94,6 +97,7 @@ public class CodeEditorPane extends TextEditorPane {
     protected final @Nullable NavigationProvider navigationProvider;
     protected final @Nullable RenameProvider renameProvider;
     protected final @Nullable CodeActionProvider codeActionProvider;
+    protected final @Nullable HoverProvider hoverProvider;
 
     protected final SstScheduler.Scope featureRequests = SstScheduler.shared().newScope();
     private static final Duration INTERACTIVE_BUDGET = Duration.ofSeconds(2);
@@ -119,6 +123,8 @@ public class CodeEditorPane extends TextEditorPane {
 
     protected volatile List<TextEditorDiagnostic> visibleDiagnostics = List.of();
     protected final Popup diagnosticPopup = new Popup();
+    protected final Popup hoverPopup = new Popup();
+    private @Nullable CancellationTokenSource activeHoverCancellation;
 
     private final CancellationToken providerLifetime;
     private final EditorFeatures editorFeatures;
@@ -225,6 +231,7 @@ public class CodeEditorPane extends TextEditorPane {
         this.navigationProvider = config.navigationProvider();
         this.renameProvider = config.renameProvider();
         this.codeActionProvider = config.codeActionProvider();
+        this.hoverProvider = config.hoverProvider();
         this.editorFeatures = config.editorFeatures() != null ? config.editorFeatures() : EditorFeatures.DEFAULT;
         this.codeActions = codeActionProvider == null
             ? null
@@ -235,6 +242,7 @@ public class CodeEditorPane extends TextEditorPane {
             : text -> StyleSpans.singleton(Collections.emptyList(), text.length());
 
         diagnosticPopup.setAutoHide(true);
+        hoverPopup.setAutoHide(true);
         navigationPopup.setAutoHide(true);
         navigationPopup.setHideOnEscape(true);
         navigationPopup.setOnHidden(_ -> {
@@ -276,6 +284,7 @@ public class CodeEditorPane extends TextEditorPane {
             visibleDiagnostics = List.of();
             recomputeLineDecorations();
             diagnosticPopup.hide();
+            hideHover();
             signatureEditPending = true;
             invalidateSignatureRequest();
         }));
@@ -618,6 +627,7 @@ public class CodeEditorPane extends TextEditorPane {
 
         hideAutoComplete();
         hideSignatureHelp();
+        hideHover();
         featureRequests.close();
         diagnosticPopup.hide();
         closeEditorContextMenu();
@@ -688,6 +698,7 @@ public class CodeEditorPane extends TextEditorPane {
         visibleDiagnostics = List.of();
         recomputeLineDecorations();
         diagnosticPopup.hide();
+        hideHover();
         hideAutoComplete();
         hideSignatureHelp();
         workspaceFeaturesDelay.playFromStart();
@@ -1185,6 +1196,7 @@ public class CodeEditorPane extends TextEditorPane {
         hideAutoComplete();
         hideSignatureHelp();
         diagnosticPopup.hide();
+        hideHover();
         var draft = new InlineRenameEditor(this, symbol, name -> reviewRename(request, name),
             this::discardInlineRename);
         renameHost = host;
@@ -1836,7 +1848,11 @@ public class CodeEditorPane extends TextEditorPane {
 
     private void installDiagnosticPopupHandlers() {
         addEventHandler(MouseOverTextEvent.MOUSE_OVER_TEXT_BEGIN, this::handleMouseOverText);
-        addEventHandler(MouseOverTextEvent.MOUSE_OVER_TEXT_END, event -> diagnosticPopup.hide());
+        addEventHandler(MouseOverTextEvent.MOUSE_OVER_TEXT_END, _ -> {
+            diagnosticPopup.hide();
+            hideHover();
+        });
+
         addEventHandler(MouseEvent.MOUSE_MOVED, this::handleMouseMoved);
     }
 
@@ -1860,11 +1876,13 @@ public class CodeEditorPane extends TextEditorPane {
 
     private void handleMouseOverText(MouseOverTextEvent event) {
         int index = event.getCharacterIndex();
-        EditorDiagnostic<?> diagnostic = findDiagnosticAt(index);
-        if (diagnostic == null)
-            return;
-
         Point2D position = event.getScreenPosition();
+        EditorDiagnostic<?> diagnostic = findDiagnosticAt(index);
+        if (diagnostic == null) {
+            requestHover(index, position);
+            return;
+        }
+
         showDiagnosticPopup(diagnostic, position.getX(), position.getY() + 6);
     }
 
@@ -1878,6 +1896,71 @@ public class CodeEditorPane extends TextEditorPane {
         if (index < 0 || findDiagnosticAt(index) == null) {
             diagnosticPopup.hide();
         }
+    }
+    // endregion
+
+    // region Hover
+
+    private void hideHover() {
+        featureRequests.cancel("hover");
+        if (activeHoverCancellation != null) {
+            activeHoverCancellation.cancel();
+            activeHoverCancellation = null;
+        }
+
+        hoverPopup.hide();
+    }
+
+    private void requestHover(int offset, Point2D position) {
+        hideHover();
+        if (hoverProvider == null || offset < 0 || codeEditorClosed || providerLifetime.isCancellationRequested())
+            return;
+
+        WorkspaceSnapshot workspace = captureFeatureWorkspace();
+        if (workspace == null || workspace.document(documentId).isEmpty())
+            return;
+
+        var cancellation = new CancellationTokenSource(providerLifetime);
+        var context = new FeatureRequestContext(workspace, workspace.document(documentId).get(), cancellation.token(),
+            Deadline.after(INTERACTIVE_BUDGET));
+        activeHoverCancellation = cancellation;
+        featureRequests.submit("hover", RequestPriority.NAVIGATION, context, cancellation,
+            () -> ProviderExecutor.shared().execute(context.documentSnapshot().languageId() + ":hover", context,
+                INTERACTIVE_BUDGET, () -> hoverProvider.compute(context, offset)))
+            .thenAccept(result -> Platform.runLater(() -> {
+                if (activeHoverCancellation == cancellation && !cancellation.token().isCancellationRequested()
+                    && result.belongsTo(context) && result.value() != null && isCurrent(workspace)) {
+                    showHover(result.value(), position);
+                }
+            }))
+            .exceptionally(throwable -> {
+                Throwable cause = throwable;
+                while ((cause instanceof CompletionException || cause instanceof ExecutionException)
+                    && cause.getCause() != null) {
+                    cause = cause.getCause();
+                }
+
+                if (!(cause instanceof CancellationException)) {
+                    Railroad.LOGGER.error("Failed to describe the text under the mouse", cause);
+                }
+
+                return null;
+            });
+    }
+
+    private void showHover(HoverInfo info, Point2D position) {
+        if (getScene() == null || getScene().getWindow() == null)
+            return;
+
+        var title = new Label(info.title());
+        title.getStyleClass().add("hover-title");
+        var text = new Label(info.text());
+        text.getStyleClass().add("hover-text");
+        text.setWrapText(true);
+        var content = new VBox(title, text);
+        content.getStyleClass().add("hover-container");
+        hoverPopup.getContent().setAll(content);
+        hoverPopup.show(this, position.getX(), position.getY() + 6);
     }
     // endregion
 

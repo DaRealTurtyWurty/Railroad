@@ -46,24 +46,31 @@ public class FileSchemaTest {
         for (String version : List.of("1.15.2", "1.7.10", "25w09a", "20w14infinite", "b1.7.3", "${minecraft_version}",
             "")) {
             assertEquals(Optional.empty(),
-                FileSchema.find(version, () -> fail("Requested schemas for " + version), OLD_RECIPE));
+                FileSchema.find(version, () -> fail("Requested schemas for " + version),
+                    () -> fail("Requested IDs for " + version), OLD_RECIPE));
         }
     }
 
     @Test
     public void findsNothingBeforeTheSchemasAreLoaded() {
-        assertEquals(Optional.empty(), FileSchema.find("26.1", Optional::empty, RECIPE));
+        assertEquals(Optional.empty(), FileSchema.find("26.1", Optional::empty, Map::of, RECIPE));
     }
 
     @Test
     public void findsNothingForOtherFiles() {
         for (Path file : List.of(OLD_RECIPE, Path.of("package.json"), Path.of("src/main/resources/fabric.mod.json"))) {
-            assertEquals(Optional.empty(), FileSchema.find("26.1", () -> Optional.of(SCHEMAS), file));
+            assertEquals(Optional.empty(), FileSchema.find("26.1", () -> Optional.of(SCHEMAS), Map::of, file));
         }
     }
 
+    @Test
+    public void namesTheResourceType() {
+        assertEquals(Optional.of("recipe"),
+            FileSchema.find("26.1", () -> Optional.of(SCHEMAS), Map::of, RECIPE).orElseThrow().resourceType());
+    }
+
     private static List<String> fields(String version, Path file) {
-        FileSchema schema = FileSchema.find(version, () -> Optional.of(SCHEMAS), file).orElseThrow();
+        FileSchema schema = FileSchema.find(version, () -> Optional.of(SCHEMAS), Map::of, file).orElseThrow();
         JsonNode root = JsonTreeParser.parse("{}");
         assertNotNull(root);
         return schema.resolver().fields(schema.rootType(), List.of(root)).stream()

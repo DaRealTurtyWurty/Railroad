@@ -5,6 +5,7 @@ import dev.railroadide.railroad.minecraft.MinecraftReleases;
 import java.io.File;
 import java.nio.file.Path;
 import java.util.Comparator;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -13,6 +14,8 @@ import java.util.Optional;
  */
 public final class ResourceTypes {
     private static final String TABLE = "minecraft:resource";
+    private static final String TAG_TYPE = "::java::data::tag::Tag";
+    private static final String TAG_FOLDER = "data/tags/";
 
     private ResourceTypes() {
     }
@@ -36,6 +39,9 @@ public final class ResourceTypes {
         for (int pack = file.getNameCount() - 3; pack >= 0; pack--) {
             Path insideNamespace = file.subpath(pack + 2, file.getNameCount());
             String location = file.getName(pack) + "/" + insideNamespace.toString().replace(File.separatorChar, '/');
+            if (location.startsWith(TAG_FOLDER) && schemas.types().containsKey(TAG_TYPE))
+                return tagType(location.substring(TAG_FOLDER.length()), release);
+
             Optional<String> type = types.keySet().stream()
                 .filter(name -> types.get(name).versions().contains(release))
                 .filter(name -> matches(location, locationOf(name, release)))
@@ -45,6 +51,44 @@ public final class ResourceTypes {
         }
 
         return Optional.empty();
+    }
+
+    /**
+     * Gets the name of a type from {@link #find}.
+     *
+     * @param type type of a whole file
+     * @return name such as {@code recipe}, {@code worldgen/biome} or {@code tag/item}, or an empty optional if it is
+     *         not the type of a resource
+     */
+    public static Optional<String> nameOf(SchemaType type) {
+        return switch (type) {
+            case SchemaType.Dispatch(String registry, DispatchKey.Fixed(String name)) when registry.equals(TABLE) ->
+                Optional.of(name);
+            case SchemaType.Concrete(SchemaType.Reference(String path), List<SchemaType> arguments) when path
+                .equals(TAG_TYPE) && arguments.getFirst() instanceof SchemaType.Text text ->
+                Optional.of("tag/" + text.registry());
+            default -> Optional.empty();
+        };
+    }
+
+    private static Optional<SchemaType> tagType(String location, String release) {
+        String[] folders = location.split("/");
+        if (folders.length < 2)
+            return Optional.empty();
+
+        String registry = folders[0].equals("worldgen") && folders.length > 2
+            ? folders[0] + "/" + folders[1]
+            : folders[0];
+        if (MinecraftReleases.compare(release, "1.21") < 0) {
+            registry = switch (registry) {
+                case "blocks", "entity_types", "fluids", "functions", "game_events", "items" ->
+                    registry.substring(0, registry.length() - 1);
+                default -> registry;
+            };
+        }
+
+        return Optional.of(new SchemaType.Concrete(new SchemaType.Reference(TAG_TYPE),
+            List.of(new SchemaType.Text(registry, SchemaType.Tags.ALLOWED))));
     }
 
     private static boolean matches(String location, String expected) {

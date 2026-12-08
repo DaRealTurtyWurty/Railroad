@@ -19,6 +19,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
@@ -51,13 +53,14 @@ public class SchemaServiceTest {
     @BeforeEach
     public void startServer() throws IOException {
         server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
-        server.createContext("/symbols", this::respond);
+        server.createContext("/vanilla-mcdoc/symbols", this::respond);
+        server.createContext("/mcje/versions/26.1/registries", this::respondWithRegistries);
         server.start();
 
         client = new OkHttpClient();
         String url = "http://" + server.getAddress().getAddress().getHostAddress() + ":"
-            + server.getAddress().getPort() + "/symbols";
-        service = new SchemaService(new SchemaRepository(client, url, folder), this::time);
+            + server.getAddress().getPort();
+        service = new SchemaService(client, url, folder, this::time);
     }
 
     @AfterEach
@@ -169,6 +172,37 @@ public class SchemaServiceTest {
         update();
         assertSchemas("Second");
         assertEquals(2, calls.get());
+    }
+
+    @Test
+    public void loadsTheIdsOfAVersion() throws InterruptedException {
+        var calls = new AtomicInteger();
+        service.addListener(calls::incrementAndGet);
+        assertEquals(Map.of(), service.registries("26.1"));
+
+        finishedUpdates.acquire();
+        assertEquals(Map.of("item", Set.of("stick"), "tag/item", Set.of("swords")), service.registries("26.1"));
+        assertEquals(1, requests.get());
+        assertEquals(1, calls.get());
+        assertTrue(Files.exists(folder.resolve("registries/26.1.json")));
+    }
+
+    @Test
+    public void doesNotRequestIdsOfInvalidVersions() {
+        for (String version : List.of("", "../26.1", "26.1/..", "${minecraft_version}", "26.1?a")) {
+            assertEquals(Map.of(), service.registries(version), version);
+        }
+
+        assertEquals(0, requests.get());
+    }
+
+    private void respondWithRegistries(HttpExchange exchange) throws IOException {
+        try (exchange) {
+            requests.incrementAndGet();
+            byte[] bytes = "{\"item\": [\"stick\"], \"tag/item\": [\"swords\"]}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, bytes.length);
+            exchange.getResponseBody().write(bytes);
+        }
     }
 
     private void update() throws InterruptedException {

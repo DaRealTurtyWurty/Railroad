@@ -18,9 +18,11 @@ import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -106,6 +108,73 @@ public class JsonDiagnosticsProviderTest {
     public void reportsNothingWithoutASchema() {
         assertEquals(List.of(), compute(null, DocumentUri.fromPath(FILE), "{\"goup\": 1}"));
         assertEquals(List.of(), compute(SCHEMA, DocumentUri.virtual("generated", "/sword.json"), "{\"goup\": 1}"));
+    }
+
+    @Test
+    public void warnsAboutMissingProperties() {
+        SchemaType result = struct(required("id"), required("count"));
+        var schema = new FileSchema(SCHEMA.resolver(),
+            struct(required("type"), field("result", result), field("items", new SchemaType.ListOf(result))));
+        String json = "{\"result\": {\"id\": 1}, \"items\": [{}]}";
+        List<TextEditorDiagnostic> diagnostics = compute(schema, DocumentUri.fromPath(FILE), json);
+
+        assertEquals(List.of("Missing property 'type'", "Missing property 'count'", "Missing properties 'id', 'count'"),
+            diagnostics.stream().map(TextEditorDiagnostic::message).toList());
+        assertEquals(List.of("{", "\"result\"", "{"), marked(schema, json));
+        for (TextEditorDiagnostic diagnostic : diagnostics) {
+            assertEquals(DiagnosticSeverity.WARNING, diagnostic.kind());
+            assertEquals(JsonDiagnosticsProvider.MISSING_PROPERTY, diagnostic.code());
+        }
+
+        assertEquals(List.of(JsonDiagnosticsProvider.SYNTAX_ERROR),
+            compute(schema, DocumentUri.fromPath(FILE), "{").stream().map(TextEditorDiagnostic::code).toList());
+    }
+
+    @Test
+    public void warnsAboutWrongValues() {
+        var schema = new FileSchema(SCHEMA.resolver(), struct(field("group", new SchemaType.Text(null)),
+            field("result", ITEM), field("names", new SchemaType.ListOf(new SchemaType.Text(null)))));
+        String json = "{\"group\": {\"ignored\": 1}, \"result\": 5, \"names\": [\"a\", true, []]}";
+        List<TextEditorDiagnostic> diagnostics = compute(schema, DocumentUri.fromPath(FILE), json);
+
+        assertEquals(List.of("\"group\"", "5", "true", "["), marked(schema, json));
+        assertEquals(List.of("Expected a string", "Expected an object", "Expected a string", "Expected a string"),
+            diagnostics.stream().map(TextEditorDiagnostic::message).toList());
+        for (TextEditorDiagnostic diagnostic : diagnostics) {
+            assertEquals(DiagnosticSeverity.WARNING, diagnostic.kind());
+            assertEquals(JsonDiagnosticsProvider.WRONG_VALUE, diagnostic.code());
+        }
+    }
+
+    @Test
+    public void skipsObjectsWithTypesOfModLoaders() {
+        var schema = new FileSchema(SCHEMA.resolver(), struct(field("result", struct(required("id")))));
+
+        assertEquals(List.of(),
+            marked(schema, "{\"result\": {\"neoforge:ingredient_type\": \"neoforge:compound\", \"children\": []}}"));
+        assertEquals(List.of(), marked(schema, "{\"result\": {\"fabric:type\": \"fabric:any\", \"a\": []}}"));
+        assertEquals(List.of("\"result\""), marked(schema, "{\"result\": {\"neoforge:conditions\": []}}"));
+    }
+
+    @Test
+    public void acceptsRemovedEntriesInTags() {
+        var schemas = new MinecraftSchemas(
+            Map.of("::java::data::tag::Tag", new SchemaVariant(new SchemaType.Template(List.of("E"),
+                struct(field("values", new SchemaType.ListOf(new SchemaType.Reference("E"))))),
+                SchemaVersionRange.ALL)),
+            Map.of("minecraft:resource", Map.of()));
+        SchemaType rootType = ResourceTypes.find(schemas, "26.1", Path.of("data/mymod/tags/item/swords.json"))
+            .orElseThrow();
+        var schema = new FileSchema(
+            new SchemaResolver(schemas, Map.of("item", Set.of("stick")), "26.1"), rootType);
+
+        assertEquals(List.of("\"stik\"", "5", "\"vales\""), marked(schema, "{\"values\": [\"stick\", \"stik\", "
+            + "\"#minecraft:swords\", \"mymod:a\", 5], \"remove\": [], \"vales\": []}").stream()
+            .sorted(Comparator.comparing("\"stik\"5\"vales\""::indexOf)).toList());
+    }
+
+    private static SchemaMember required(String key) {
+        return new SchemaMember.Field(key, new SchemaType.Any(), false, null, SchemaVersionRange.ALL);
     }
 
     private static FileSchema modelSchema() {

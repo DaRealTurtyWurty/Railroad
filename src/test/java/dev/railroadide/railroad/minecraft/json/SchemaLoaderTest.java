@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 
 import java.io.StringReader;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -213,7 +214,7 @@ public class SchemaLoaderTest {
               ]
             }
             """).type());
-        assertEquals(new SchemaType.Text("block"), loadType("""
+        assertEquals(new SchemaType.Text("block", SchemaType.Tags.ALLOWED), loadType("""
             {
               "kind": "string",
               "attributes": [
@@ -391,6 +392,30 @@ public class SchemaLoaderTest {
         assertEquals(new SchemaType.Any(), loadType("""
             {"kind": "added_in_the_future", "details": {}}
             """).type());
+    }
+
+    @Test
+    public void loadsHowTagsCanBeUsed() {
+        for (SchemaType.Tags tags : List.of(SchemaType.Tags.ALLOWED, SchemaType.Tags.REQUIRED,
+            SchemaType.Tags.IMPLICIT)) {
+            assertEquals(new SchemaType.Text("item", tags),
+                loadId("\"tags\": " + string(tags.name().toLowerCase(Locale.ROOT))));
+        }
+    }
+
+    @Test
+    public void ignoresTheRegistryOfNewAndPartialIds() {
+        assertEquals(new SchemaType.Text(null), loadId("\"definition\": " + string("true")));
+        assertEquals(new SchemaType.Text(null), loadId("\"path\": " + string("item/")));
+    }
+
+    private static SchemaType loadId(String option) {
+        return loadType("{\"kind\": \"string\", \"attributes\": [{\"name\": \"id\", \"value\": {\"kind\": \"tree\", "
+            + "\"values\": {\"registry\": " + string("item") + ", " + option + "}}}]}").type();
+    }
+
+    private static String string(String value) {
+        return "{\"kind\": \"literal\", \"value\": {\"kind\": \"string\", \"value\": \"" + value + "\"}}";
     }
 
     private static DispatchKey loadLookup(String accessor) {

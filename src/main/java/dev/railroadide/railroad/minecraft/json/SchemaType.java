@@ -37,8 +37,39 @@ public sealed interface SchemaType {
      * A string.
      *
      * @param registry registry that the string names an entry of, such as {@code item}, or null for any text
+     * @param tags whether the string can name a tag of the registry
      */
-    record Text(@Nullable String registry) implements SchemaType {
+    record Text(@Nullable String registry, Tags tags) implements SchemaType {
+        /**
+         * Creates a string that cannot name a tag.
+         *
+         * @param registry registry that the string names an entry of, or null for any text
+         */
+        public Text(@Nullable String registry) {
+            this(registry, Tags.NONE);
+        }
+    }
+
+    /**
+     * Says whether a string can name a tag.
+     */
+    enum Tags {
+        /**
+         * The string names an entry of the registry.
+         */
+        NONE,
+        /**
+         * The string names an entry, or a tag after a {@code #}.
+         */
+        ALLOWED,
+        /**
+         * The string names a tag after a {@code #}.
+         */
+        REQUIRED,
+        /**
+         * The string names a tag without a {@code #}.
+         */
+        IMPLICIT
     }
 
     /**

@@ -5,6 +5,7 @@ import dev.railroadide.railroad.ide.completion.CompletionItem;
 import dev.railroadide.railroad.ide.completion.JsonCompletionProvider;
 import dev.railroadide.railroad.ide.diagnostics.EditorDiagnostic;
 import dev.railroadide.railroad.ide.diagnostics.JsonDiagnosticsProvider;
+import dev.railroadide.railroad.ide.hover.JsonHoverProvider;
 import dev.railroadide.railroad.ide.sst.document.api.DefaultDocumentStore;
 import dev.railroadide.railroad.ide.sst.document.api.DocumentId;
 import dev.railroadide.railroad.ide.sst.document.api.WorkspaceConfigurationSnapshot;
@@ -14,7 +15,6 @@ import dev.railroadide.railroad.minecraft.json.DispatchKey;
 import dev.railroadide.railroad.minecraft.json.FileSchema;
 import dev.railroadide.railroad.minecraft.json.MinecraftSchemas;
 import dev.railroadide.railroad.minecraft.json.SchemaMember;
-import dev.railroadide.railroad.minecraft.json.SchemaRepository;
 import dev.railroadide.railroad.minecraft.json.SchemaResolver;
 import dev.railroadide.railroad.minecraft.json.SchemaService;
 import dev.railroadide.railroad.minecraft.json.SchemaType;
@@ -23,12 +23,16 @@ import dev.railroadide.railroad.minecraft.json.SchemaVersionRange;
 import dev.railroadide.railroad.project.RailroadProject;
 import dev.railroadide.railroad.ui.RRListView;
 import javafx.application.Platform;
+import javafx.geometry.Point2D;
 import javafx.scene.Scene;
+import javafx.scene.control.Label;
 import javafx.scene.image.WritableImage;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
+import javafx.scene.layout.VBox;
 import javafx.stage.Stage;
 import okhttp3.OkHttpClient;
+import org.fxmisc.richtext.event.MouseOverTextEvent;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -53,7 +57,7 @@ public class JsonEditorTest {
         new SchemaResolver(new MinecraftSchemas(Map.of(), Map.of("model", Map.of(
             "bundle/selected_item", new SchemaVariant(new SchemaType.Any(), SchemaVersionRange.ALL)))), "26.1"),
         new SchemaType.Struct(List.of(field("type", new SchemaType.Text("model_type")),
-            field("group", new SchemaType.Any()), field("result", new SchemaType.Any()),
+            field("group", new SchemaType.Any()), field("result", new SchemaType.Bool()),
             new SchemaMember.Spread(new SchemaType.Dispatch("model", new DispatchKey.Lookup(List.of("type"))),
                 SchemaVersionRange.ALL))));
 
@@ -132,6 +136,29 @@ public class JsonEditorTest {
     }
 
     @Test
+    public void offersTypesWithoutTypingTheNamespace() throws Exception {
+        open("{\"type\":|}");
+
+        edit(() -> type("\""));
+        edit(() -> type("sel"));
+        assertEditor("{\"type\":\"sel|\"}", List.of("minecraft:bundle/selected_item"));
+
+        edit(() -> press(KeyCode.ENTER, false));
+        assertEditor("{\"type\":\"minecraft:bundle/selected_item|\"}", List.of());
+    }
+
+    @Test
+    public void offersTrueWhileItIsTyped() throws Exception {
+        open("{\"result\": |}");
+
+        edit(() -> type("t"));
+        assertEditor("{\"result\": t|}", List.of("true"));
+
+        edit(() -> press(KeyCode.ENTER, false));
+        assertEditor("{\"result\": true|}", List.of());
+    }
+
+    @Test
     public void marksOnlyUnknownProperties() throws Exception {
         open("{|\"group\": 1, \"goup\": 1}");
 
@@ -190,6 +217,46 @@ public class JsonEditorTest {
         assertEquals(0, schemaListeners());
     }
 
+    @Test
+    public void describesTheTextUnderTheMouse() throws Exception {
+        open("{|\"group\": 1, \"other\": 1}");
+
+        edit(() -> pointAt(3));
+        assertTrue(onFx(() -> editor.hoverPopup.isShowing()));
+        assertEquals(List.of("group", "Optional, any value"), onFx(this::hoverText));
+
+        edit(() -> editor.fireEvent(MouseOverTextEvent.end()));
+        assertFalse(onFx(() -> editor.hoverPopup.isShowing()));
+
+        edit(() -> pointAt(3));
+        edit(() -> editor.insertText(0, " "));
+        assertFalse(onFx(() -> editor.hoverPopup.isShowing()));
+
+        edit(() -> pointAt(16));
+        assertFalse(onFx(() -> editor.hoverPopup.isShowing()));
+    }
+
+    @Test
+    public void dropsADescriptionAfterTheMouseMoves() throws Exception {
+        open("{|\"group\": 1}");
+
+        edit(() -> {
+            pointAt(3);
+            editor.fireEvent(MouseOverTextEvent.end());
+        });
+
+        assertFalse(onFx(() -> editor.hoverPopup.isShowing()));
+    }
+
+    private void pointAt(int index) {
+        editor.fireEvent(MouseOverTextEvent.beginAt(new Point2D(5, 5), index));
+    }
+
+    private List<String> hoverText() {
+        VBox content = (VBox) editor.hoverPopup.getContent().getFirst();
+        return content.getChildren().stream().map(child -> ((Label) child).getText()).toList();
+    }
+
     private int schemaListeners() throws ReflectiveOperationException {
         Field listeners = SchemaService.class.getDeclaredField("listeners");
         listeners.setAccessible(true);
@@ -197,8 +264,7 @@ public class JsonEditorTest {
     }
 
     public static SchemaService schemaService(Path folder) {
-        return new SchemaService(new SchemaRepository(new OkHttpClient(), "http://127.0.0.1:1/", folder),
-            InstantSource.system());
+        return new SchemaService(new OkHttpClient(), "http://127.0.0.1:1", folder, InstantSource.system());
     }
 
     private List<String> messages() {
@@ -216,7 +282,8 @@ public class JsonEditorTest {
                 new RailroadProject(directory, "JSON completion", new WritableImage(1, 1)), DocumentId.create(), file,
                 new CodeEditorConfig("json", provider,
                     new JsonDiagnosticsProvider(_ -> Optional.ofNullable(checkedSchema.get())),
-                    null, null, null, CancellationToken.none()),
+                    null, null, null, null, new JsonHoverProvider(_ -> Optional.of(SCHEMA)), null, null,
+                    CancellationToken.none()),
                 schemas);
             store.publishBacking(editor.captureSnapshot());
             editor.setDocumentStore(store);

@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -693,6 +694,69 @@ public class SchemaResolverTest {
         return new SchemaResolver(schemas, release)
             .unknownProperties(root, object.pathTo(jsonWithCaret.indexOf('|'))).stream()
             .map(property -> property.key().value()).toList();
+    }
+
+    @Test
+    public void offersIdsAndTags() {
+        assertEquals(List.of("minecraft:stick"), ids(SchemaType.Tags.NONE));
+        assertEquals(List.of("minecraft:stick", "#minecraft:swords"), ids(SchemaType.Tags.ALLOWED));
+        assertEquals(List.of("#minecraft:swords"), ids(SchemaType.Tags.REQUIRED));
+        assertEquals(List.of("minecraft:swords"), ids(SchemaType.Tags.IMPLICIT));
+    }
+
+    private static List<String> ids(SchemaType.Tags tags) {
+        var resolver = new SchemaResolver(SCHEMAS, Map.of("item", Set.of("stick"), "tag/item", Set.of("swords")),
+            "26.1");
+        return resolver.choices(struct(field("item", new SchemaType.Text("item", tags))),
+            object("{\"item\": \"\"}").pathTo(10));
+    }
+
+    @Test
+    public void knowsWhichIdsAreMissing() {
+        var schemas = new MinecraftSchemas(Map.of(),
+            Map.of("minecraft:resource", Map.of("loot_table", always(new SchemaType.Any()))));
+        var resolver = new SchemaResolver(schemas, Map.of("item", Set.of("stick"), "empty", Set.of(),
+            "loot_table", Set.of("chests/a"), "texture", Set.of("item/a")), "26.1");
+
+        assertTrue(resolver.isMissingId("item", "minecraft:stik"));
+        assertTrue(resolver.isMissingId("item", "stik"));
+        assertFalse(resolver.isMissingId("item", "minecraft:stick"));
+        assertFalse(resolver.isMissingId("item", "stick"));
+        assertFalse(resolver.isMissingId("item", "mymod:stik"));
+        for (String registry : List.of("unknown", "empty", "loot_table", "texture")) {
+            assertFalse(resolver.isMissingId(registry, "minecraft:b"), registry);
+        }
+    }
+
+    @Test
+    public void findsMissingProperties() {
+        assertEquals(List.of("type"), missing("1.21.2", RECIPE, "{}"));
+        assertEquals(List.of("group", "input"), missing("1.21.2", RECIPE, TRANSMUTE));
+        assertEquals(List.of("show_notification", "group", "input", "material_count"),
+            missing("26.1", RECIPE, TRANSMUTE));
+        assertEquals(List.of("input"), missing("1.21.2", RECIPE, """
+            {"type": "crafting_transmute", "group": "a"}
+            """));
+        assertEquals(List.of(), missing("1.21.2", RECIPE, """
+            {"type": "create:mixing"}
+            """));
+    }
+
+    @Test
+    public void requiresOnlyWhatAllFormsRequire() {
+        SchemaType first = struct(field("id", SchemaVersionRange.ALL), field("count", SchemaVersionRange.ALL));
+        SchemaType second = struct(field("id", SchemaVersionRange.ALL), field("tag", SchemaVersionRange.ALL));
+
+        assertEquals(List.of("id"),
+            missing("26.1", new SchemaType.Union(List.of(always(first), always(second))), "{}"));
+        assertEquals(List.of(),
+            missing("26.1", new SchemaType.Union(List.of(always(first), always(new SchemaType.Any()))), "{}"));
+        assertEquals(List.of(), missing("26.1", struct(new SchemaMember.Field("id", new SchemaType.Any(), true, null,
+            SchemaVersionRange.ALL)), "{}"));
+    }
+
+    private static List<String> missing(String release, SchemaType root, String json) {
+        return new SchemaResolver(SCHEMAS, release).missingProperties(root, List.of(object(json)));
     }
 
     private static MinecraftSchemas tables() {

@@ -41,13 +41,18 @@ public class JsonCompletionProviderTest {
     public void triggersOnQuotesAndSeparatorsOfIds() {
         var provider = new JsonCompletionProvider(_ -> Optional.empty());
 
-        for (String inserted : List.of("\"", ":", "/")) {
+        for (String inserted : List.of("\"", ":", "/", "#")) {
             assertTrue(provider.shouldTrigger("    ", inserted), inserted);
         }
 
         for (String inserted : List.of("", "a", "{", "\"a\"")) {
             assertFalse(provider.shouldTrigger("    ", inserted), inserted);
         }
+
+        assertTrue(provider.shouldTrigger("\"replace\": ", "t"));
+        assertTrue(provider.shouldTrigger("\"replace\":", "f"));
+        assertFalse(provider.shouldTrigger("\"replace\": ", "x"));
+        assertFalse(provider.shouldTrigger("\"replace\": \"", "t"));
     }
 
     @Test
@@ -121,6 +126,20 @@ public class JsonCompletionProviderTest {
 
         assertEquals(List.of("scale", "gui", "head", "ground"), names(schema, "{\"|\"}"));
         assertEquals(List.of("scale", "gui", "ground"), names(schema, "{\"head\": {}, \"|\"}"));
+    }
+
+    @Test
+    public void offersTrueAndFalse() {
+        var schema = new FileSchema(SCHEMA.resolver(), struct(field("replace", new SchemaType.Bool())));
+
+        for (String json : List.of("{\"replace\": t|}", "{\"replace\": f|", "{\"replace\": tr|ue}")) {
+            CompletionResult result = compute(schema, json);
+            assertNotNull(result, json);
+            assertEquals(12, result.replacementStart(), json);
+            assertEquals(List.of("true", "false"), insertedText(result), json);
+        }
+
+        assertNull(compute(SCHEMA, "{\"group\": t|}"));
     }
 
     @Test

@@ -50,7 +50,7 @@ public class CodeEditorWorkspaceTest {
         CodeEditorPane editor = onFx(() -> {
             var project = new RailroadProject(directory, "Main gutter", new WritableImage(1, 1));
             var pane = new CodeEditorPane(project, DocumentId.create(), file, new CodeEditorConfig("java", null, null,
-                null, null, null, null, null, new JavaEditorFeatures(), CancellationToken.none()));
+                null, null, null, null, null, null, new JavaEditorFeatures(), CancellationToken.none()));
             pane.paragraphGraphicFactoryProperty().addListener((_, _, factory) -> {
                 if (factory.apply(1).lookup(".editor-main-marker") != null) {
                     markerReady.countDown();
