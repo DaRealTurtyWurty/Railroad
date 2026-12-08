@@ -1,19 +1,16 @@
 package dev.railroadide.railroad.minecraft.json;
 
-import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonPrimitive;
+import dev.railroadide.railroad.ide.language.impl.json.JsonNode;
 import org.jspecify.annotations.Nullable;
 
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
+import java.util.*;
 
 /**
  * Answers questions about the schemas for one release of Minecraft.
  */
 public final class SchemaResolver {
+    private static final DispatchKey EVERY_ENTRY = new DispatchKey.Fixed("%fallback");
+
     private final MinecraftSchemas schemas;
     private final String release;
 
@@ -29,124 +26,235 @@ public final class SchemaResolver {
     }
 
     /**
-     * Lists the properties that an object can have. If the object can take several forms, this includes the properties
-     * of
-     * each of them, so a name can occur more than once.
+     * Lists the named properties that an object can have. If the object can take several forms, this includes the
+     * properties of each of them, so a name can occur more than once.
      *
-     * @param type type of the object
-     * @param json the object as written so far, which can decide what else it can contain
-     * @return properties in the order of the schema, or an empty list if none are known
-     * @throws IllegalArgumentException if the schema limits a part to some releases and the ID of this resolver's
-     *             release
-     *             does not start with a release number
+     * @param rootType type of the whole document
+     * @param path nodes from the root of the document to the object, which can decide what else it can contain
+     * @return properties in the order of the schema, or an empty list if none are known or the path does not end at an
+     *         object
+     * @throws IllegalArgumentException if a part of the schema is limited to some releases and the ID given to this
+     *             resolver does not start with a release number
      */
-    public List<SchemaMember.Field> fields(SchemaType type, JsonObject json) {
+    public List<SchemaMember.Field> fields(SchemaType rootType, List<JsonNode> path) {
         List<SchemaMember.Field> fields = new ArrayList<>();
-        collectFields(type, json, fields);
+        for (SchemaMember member : members(typeAt(rootType, path), path)) {
+            if (member instanceof SchemaMember.Field field) {
+                fields.add(field);
+            }
+        }
+
         return fields;
     }
 
-    private void collectFields(SchemaType type, JsonObject json, List<SchemaMember.Field> fields) {
-        switch (type) {
-            case SchemaType.Struct struct -> {
-                for (SchemaMember member : struct.members()) {
-                    collectMember(member, json, fields);
-                }
-            }
+    /**
+     * Finds the type of a node in a document. For the name of a property, this is the type of the names that the author
+     * can choose, which does not include the properties listed by {@link #fields}.
+     *
+     * @param rootType type of the whole document
+     * @param path     nodes from the root of the document to the node, such as from {@link JsonNode#pathTo}
+     * @return the root type if the path has no more than one node, otherwise a union of every form the node can take,
+     * which is empty if none are known
+     * @throws IllegalArgumentException if a part of the schema is limited to some releases and the ID given to this
+     *                                  resolver does not start with a release number
+     */
+    public SchemaType typeAt(SchemaType rootType, List<JsonNode> path) {
+        SchemaType type = rootType;
+        for (int length = 2; length <= path.size(); length++) {
+            type = childType(type, path.subList(0, length));
+        }
 
-            case SchemaType.Reference reference -> collectVariant(schemas.types().get(reference.path()), json, fields);
-            case SchemaType.Dispatch dispatch -> collectVariant(findDispatched(dispatch, json), json, fields);
-            case SchemaType.Union union -> {
-                for (SchemaVariant variant : union.variants()) {
-                    collectVariant(variant, json, fields);
-                }
-            }
+        return type;
+    }
 
-            case SchemaType.Concrete concrete -> {
-                SchemaType.Template template = findTemplate(concrete.template(), json);
-                if (template != null) {
-                    collectFields(fillIn(template, concrete.arguments()), json, fields);
-                }
-            }
+    private SchemaType childType(SchemaType type, List<JsonNode> path) {
+        List<JsonNode> parentPath = path.subList(0, path.size() - 1);
+        String name = nameOf(path);
+        List<SchemaType> types = switch (parentPath.getLast()) {
+            case JsonNode.ObjectNode _ when name == null -> nameTypes(type, parentPath);
+            case JsonNode.ObjectNode _ -> valueTypes(type, parentPath, name);
+            case JsonNode.ArrayNode _ -> itemTypes(type, parentPath);
+            case JsonNode.StringNode _, JsonNode.WordNode _ -> List.of();
+        };
 
-            default -> {
+        var position = new Position(parentPath, name);
+        return new SchemaType.Union(types.stream()
+            .flatMap(childType -> forms(childType, position).stream())
+            .map(form -> new SchemaVariant(form, SchemaVersionRange.ALL)).toList());
+    }
+
+    private List<SchemaType> nameTypes(SchemaType type, List<JsonNode> path) {
+        List<SchemaType> types = new ArrayList<>();
+        for (SchemaMember member : members(type, path)) {
+            if (member instanceof SchemaMember.MapEntry entry) {
+                types.add(entry.key());
+            }
+        }
+
+        return types;
+    }
+
+    private List<SchemaType> valueTypes(SchemaType type, List<JsonNode> path, String name) {
+        List<SchemaType> named = new ArrayList<>();
+        List<SchemaType> chosen = new ArrayList<>();
+        for (SchemaMember member : members(type, path)) {
+            if (member instanceof SchemaMember.Field field && field.key().equals(name)) {
+                named.add(field.type());
+            } else if (member instanceof SchemaMember.MapEntry entry) {
+                chosen.add(entry.value());
+            }
+        }
+
+        return named.isEmpty() ? chosen : named;
+    }
+
+    private List<SchemaType> itemTypes(SchemaType type, List<JsonNode> path) {
+        List<SchemaType> types = new ArrayList<>();
+        for (SchemaType form : forms(type, new Position(path, nameOf(path)))) {
+            if (form instanceof SchemaType.ListOf(SchemaType item)) {
+                types.add(item);
+            }
+        }
+
+        return types;
+    }
+
+    private List<SchemaMember> members(SchemaType type, List<JsonNode> path) {
+        List<SchemaMember> members = new ArrayList<>();
+        if (!path.isEmpty() && path.getLast() instanceof JsonNode.ObjectNode) {
+            collectMembers(type, new Position(path, nameOf(path)), members);
+        }
+
+        return members;
+    }
+
+    private void collectMembers(SchemaType type, Position position, List<SchemaMember> members) {
+        for (SchemaType form : forms(type, position)) {
+            if (form instanceof SchemaType.Struct(List<SchemaMember> members1)) {
+                for (SchemaMember member : members1) {
+                    collectMember(member, position, members);
+                }
             }
         }
     }
 
-    private void collectMember(SchemaMember member, JsonObject json, List<SchemaMember.Field> fields) {
+    private void collectMember(SchemaMember member, Position position, List<SchemaMember> members) {
         switch (member) {
             case SchemaMember.Field field -> {
                 if (field.versions().contains(release)) {
-                    fields.add(field);
+                    members.add(field);
+                }
+            }
+
+            case SchemaMember.MapEntry entry -> {
+                if (entry.versions().contains(release)) {
+                    members.add(entry);
                 }
             }
 
             case SchemaMember.Spread spread -> {
                 if (spread.versions().contains(release)) {
-                    collectFields(spread.type(), json, fields);
+                    collectMembers(spread.type(), position, members);
+                }
+            }
+        }
+    }
+
+    private List<SchemaType> forms(SchemaType type, Position position) {
+        List<SchemaType> forms = new ArrayList<>();
+        collectForms(type, position, forms);
+        return forms;
+    }
+
+    private void collectForms(SchemaType type, Position position, List<SchemaType> forms) {
+        switch (type) {
+            case SchemaType.Reference _, SchemaType.Dispatch _, SchemaType.Union _ -> {
+                for (SchemaType target : targets(type, position)) {
+                    collectForms(target, position, forms);
                 }
             }
 
-            case SchemaMember.MapEntry _ -> {
+            case SchemaType.Concrete concrete -> {
+                for (SchemaType target : targets(concrete.template(), position)) {
+                    collectForms(target instanceof SchemaType.Template template
+                        ? fillIn(template, concrete.arguments())
+                        : target, position, forms);
+                }
             }
+
+            default -> forms.add(type);
         }
     }
 
-    private void collectVariant(
-        @Nullable SchemaVariant variant,
-        JsonObject json,
-        List<SchemaMember.Field> fields
-    ) {
-        if (variant != null && variant.versions().contains(release)) {
-            collectFields(variant.type(), json, fields);
-        }
+    private List<SchemaType> targets(SchemaType type, Position position) {
+        Collection<SchemaVariant> variants = switch (type) {
+            case SchemaType.Reference reference -> {
+                SchemaVariant target = schemas.types().get(reference.path());
+                yield target == null ? List.of() : List.of(target);
+            }
+
+            case SchemaType.Dispatch dispatch -> findDispatched(dispatch, position);
+            case SchemaType.Union union -> union.variants();
+            default -> List.of();
+        };
+
+        return variants.stream().filter(variant -> variant.versions().contains(release))
+            .map(SchemaVariant::type).toList();
     }
 
-    private @Nullable SchemaVariant findDispatched(SchemaType.Dispatch dispatch, JsonObject json) {
-        Map<String, SchemaVariant> table = schemas.dispatchers().get(dispatch.registry());
-        if (table == null)
-            return null;
+    private Collection<SchemaVariant> findDispatched(SchemaType.Dispatch dispatch, Position position) {
+        Map<String, SchemaVariant> table = schemas.dispatchers().getOrDefault(dispatch.registry(), Map.of());
+        if (dispatch.key().equals(EVERY_ENTRY))
+            return table.values();
 
         String key = switch (dispatch.key()) {
             case DispatchKey.Fixed fixed -> fixed.name();
-            case DispatchKey.Lookup lookup -> findValue(lookup.path(), json);
+            case DispatchKey.Lookup lookup -> findValue(lookup.path(), position);
         };
 
-        if (key == null)
-            return table.get("%none");
-
-        SchemaVariant target = table.get(key);
-        return target == null ? table.get("%unknown") : target;
-    }
-
-    private static @Nullable String findValue(List<String> path, JsonObject json) {
-        JsonElement current = json;
-        for (String step : path) {
-            if (!(current instanceof JsonObject object))
-                return null;
-
-            current = object.get(step);
+        SchemaVariant target = table.get(key == null ? "%none" : key);
+        if (target == null) {
+            target = table.get("%unknown");
         }
 
-        if (!(current instanceof JsonPrimitive primitive) || !primitive.isString())
-            return null;
-
-        String value = primitive.getAsString();
-        return value.startsWith("minecraft:") ? value.substring("minecraft:".length()) : value;
+        return target == null ? List.of() : List.of(target);
     }
 
-    private SchemaType.@Nullable Template findTemplate(SchemaType type, JsonObject json) {
-        SchemaVariant target = switch (type) {
-            case SchemaType.Reference reference -> schemas.types().get(reference.path());
-            case SchemaType.Dispatch dispatch -> findDispatched(dispatch, json);
-            default -> null;
-        };
+    private static @Nullable String findValue(List<String> steps, Position position) {
+        List<JsonNode> path = new ArrayList<>(position.path());
+        String name = position.name();
+        for (String step : steps) {
+            if (step.equals("%key"))
+                return name == null ? null : withoutNamespace(name);
 
-        if (target == null || !target.versions().contains(release))
-            return null;
+            if (path.isEmpty())
+                return null;
 
-        return target.type() instanceof SchemaType.Template template ? template : null;
+            if (step.equals("%parent")) {
+                name = nameOf(path);
+                path.removeLast();
+            } else {
+                JsonNode value = path.getLast() instanceof JsonNode.ObjectNode object ? object.get(step) : null;
+                if (value == null)
+                    return null;
+
+                path.add(value);
+            }
+        }
+
+        return !path.isEmpty() && path.getLast() instanceof JsonNode.StringNode string
+            ? withoutNamespace(string.value())
+            : null;
+    }
+
+    private static String withoutNamespace(String id) {
+        return id.startsWith("minecraft:") ? id.substring("minecraft:".length()) : id;
+    }
+
+    private static @Nullable String nameOf(List<JsonNode> path) {
+        return path.size() > 1 && path.get(path.size() - 2) instanceof JsonNode.ObjectNode parent
+            ? parent.keyOf(path.getLast())
+            : null;
     }
 
     private static SchemaType fillIn(SchemaType.Template template, List<SchemaType> arguments) {
@@ -181,5 +289,14 @@ public final class SchemaResolver {
             case SchemaMember.MapEntry entry -> new SchemaMember.MapEntry(replace(entry.key(), values),
                 replace(entry.value(), values), entry.versions());
         };
+    }
+
+    /**
+     * Where a dispatch starts to look for its key.
+     *
+     * @param path nodes from the root of the document to the one whose properties are read first
+     * @param name name of the property that the dispatched value belongs to, or null if it does not belong to one
+     */
+    private record Position(List<JsonNode> path, @Nullable String name) {
     }
 }

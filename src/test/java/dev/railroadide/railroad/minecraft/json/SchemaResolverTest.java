@@ -1,9 +1,11 @@
 package dev.railroadide.railroad.minecraft.json;
 
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
+import dev.railroadide.railroad.ide.language.impl.json.JsonNode;
+import dev.railroadide.railroad.ide.language.impl.json.JsonTreeParser;
 import org.junit.jupiter.api.Test;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -104,7 +106,7 @@ public class SchemaResolverTest {
         SchemaMember.Field number = field("value", new SchemaType.Numeric(true, null, null));
         SchemaType union = new SchemaType.Union(List.of(always(struct(flag)), always(struct(number))));
 
-        assertEquals(List.of(flag, number), new SchemaResolver(SCHEMAS, "1.21.2").fields(union, new JsonObject()));
+        assertEquals(List.of(flag, number), new SchemaResolver(SCHEMAS, "1.21.2").fields(union, List.of(object("{}"))));
     }
 
     @Test
@@ -118,7 +120,7 @@ public class SchemaResolverTest {
             Map.of());
 
         assertEquals(List.of(field("min", count), field("max", count)), new SchemaResolver(schemas, "26.1")
-            .fields(concrete(new SchemaType.Reference("Bounds"), count), new JsonObject()));
+            .fields(concrete(new SchemaType.Reference("Bounds"), count), List.of(object("{}"))));
     }
 
     @Test
@@ -130,7 +132,7 @@ public class SchemaResolverTest {
             Map.of());
 
         assertEquals(List.of(field("second", text), field("first", flag)), new SchemaResolver(schemas, "26.1")
-            .fields(concrete(new SchemaType.Reference("Pair"), flag, text), new JsonObject()));
+            .fields(concrete(new SchemaType.Reference("Pair"), flag, text), List.of(object("{}"))));
     }
 
     @Test
@@ -150,7 +152,7 @@ public class SchemaResolverTest {
                 field("data", item),
                 field("more", new SchemaType.ListOf(concrete(new SchemaType.Reference("Entry"), item)))),
             new SchemaResolver(schemas, "26.1")
-                .fields(concrete(new SchemaType.Reference("Entries"), item), new JsonObject()));
+                .fields(concrete(new SchemaType.Reference("Entries"), item), List.of(object("{}"))));
     }
 
     @Test
@@ -160,13 +162,299 @@ public class SchemaResolverTest {
             "constant", new SchemaVariant(new SchemaType.Template(List.of("T"),
                 struct(field("value", new SchemaType.Reference("T")))), since("1.17")))));
         SchemaType provider = concrete(lookup("int_provider", "type"), number);
-        JsonObject json = JsonParser.parseString("""
+        JsonNode.ObjectNode json = object("""
             {"type": "minecraft:constant"}
-            """).getAsJsonObject();
+            """);
 
-        assertEquals(List.of(field("value", number)), new SchemaResolver(schemas, "1.17").fields(provider, json));
-        assertEquals(List.of(), new SchemaResolver(schemas, "1.16.5").fields(provider, json));
-        assertEquals(List.of(), new SchemaResolver(schemas, "1.17").fields(provider, new JsonObject()));
+        assertEquals(List.of(field("value", number)),
+            new SchemaResolver(schemas, "1.17").fields(provider, List.of(json)));
+        assertEquals(List.of(), new SchemaResolver(schemas, "1.16.5").fields(provider, List.of(json)));
+        assertEquals(List.of(), new SchemaResolver(schemas, "1.17").fields(provider, List.of(object("{}"))));
+    }
+
+    @Test
+    public void keepsTheRootTypeAtTheRoot() {
+        assertEquals(RECIPE, typeAt("1.21.2", SCHEMAS, RECIPE, "{|}"));
+        assertEquals(RECIPE, typeAt("1.21.2", SCHEMAS, RECIPE, "{}|"));
+    }
+
+    @Test
+    public void goesDownIntoTheValuesOfProperties() {
+        SchemaType root = struct(
+            field("first", struct(field("a", new SchemaType.Bool()))),
+            field("second", struct(field("b", struct(field("c", new SchemaType.Bool()))))));
+
+        assertEquals(new SchemaType.Union(List.of(always(struct(field("a", new SchemaType.Bool()))))),
+            typeAt("1.21.2", SCHEMAS, root, "{\"first\": {|}, \"second\": {}}"));
+        assertEquals(new SchemaType.Union(List.of(always(struct(field("c", new SchemaType.Bool()))))),
+            typeAt("1.21.2", SCHEMAS, root, "{\"first\": {}, \"second\": {\"b\": {|"));
+        assertEquals(new SchemaType.Union(List.of(always(new SchemaType.Bool()))),
+            typeAt("1.21.2", SCHEMAS, root, "{\"first\": {\"a\": tr|}}"));
+    }
+
+    @Test
+    public void goesDownThroughDispatchesAndTemplates() {
+        SchemaType count = new SchemaType.Numeric(true, 1.0, 8.0);
+        SchemaType parameter = new SchemaType.Reference("T");
+        var schemas = new MinecraftSchemas(
+            Map.of(
+                "Recipe", always(struct(field("type", new SchemaType.Text("recipe_serializer")),
+                    spread(lookup("recipe_serializer", "type"), SchemaVersionRange.ALL))),
+                "Bounds", always(new SchemaType.Template(List.of("T"), new SchemaType.Union(List.of(
+                    always(parameter),
+                    always(struct(field("min", parameter), field("max", parameter)))))))),
+            Map.of("recipe_serializer", Map.of("crafting_transmute", always(struct(
+                new SchemaMember.Field("material_count", concrete(new SchemaType.Reference("Bounds"), count), true,
+                    null, since("26.1")))))));
+        String json = """
+            {
+              "type": "minecraft:crafting_transmute",
+              "material_count": {
+                |
+              }
+            }
+            """;
+
+        SchemaType type = typeAt("26.1", schemas, RECIPE, json);
+        assertEquals(List.of(field("min", count), field("max", count)),
+            new SchemaResolver(schemas, "26.1").fields(type, List.of(object("{}"))));
+        assertEquals(new SchemaType.Union(List.of()), typeAt("1.21.11", schemas, RECIPE, json));
+    }
+
+    @Test
+    public void goesDownIntoTheItemsOfArrays() {
+        SchemaType pool = struct(field("rolls", new SchemaType.Bool()));
+        SchemaType root = struct(field("pools", new SchemaType.ListOf(pool)));
+
+        for (String json : List.of("{\"pools\": [{|}]}", "{\"pools\": [{}, {|}]}", "{\"pools\": [{|")) {
+            assertEquals(new SchemaType.Union(List.of(always(pool))), typeAt("1.21.2", SCHEMAS, root, json), json);
+        }
+    }
+
+    @Test
+    public void goesDownIntoArraysInsideArrays() {
+        SchemaType root = struct(field("rows", new SchemaType.ListOf(new SchemaType.ListOf(new SchemaType.Bool()))));
+
+        assertEquals(new SchemaType.Union(List.of(always(new SchemaType.ListOf(new SchemaType.Bool())))),
+            typeAt("1.21.2", SCHEMAS, root, "{\"rows\": [[|]]}"));
+        assertEquals(new SchemaType.Union(List.of(always(new SchemaType.Bool()))),
+            typeAt("1.21.2", SCHEMAS, root, "{\"rows\": [[tr|]]}"));
+    }
+
+    @Test
+    public void findsTheListsAmongTheFormsOfAValue() {
+        SchemaType item = struct(field("id", new SchemaType.Bool()));
+        SchemaType tag = struct(field("tag", new SchemaType.Bool()));
+        var schemas = new MinecraftSchemas(Map.of("Items", always(new SchemaType.Union(List.of(
+            always(tag),
+            always(new SchemaType.ListOf(item)),
+            new SchemaVariant(new SchemaType.ListOf(tag), since("26.1")))))), Map.of());
+        SchemaType root = struct(field("items", new SchemaType.Reference("Items")));
+
+        assertEquals(new SchemaType.Union(List.of(always(item))),
+            typeAt("1.21.2", schemas, root, "{\"items\": [{|}]}"));
+        assertEquals(new SchemaType.Union(List.of(always(item), always(tag))),
+            typeAt("26.1", schemas, root, "{\"items\": [{|}]}"));
+    }
+
+    @Test
+    public void usesTheTypeWrittenInEachItem() {
+        SchemaType root = struct(field("recipes", new SchemaType.ListOf(RECIPE)));
+        JsonNode.ObjectNode json = object("""
+            {"recipes": [{"type": "crafting_shaped"}, {"type": "crafting_transmute"}]}
+            """);
+        JsonNode.ArrayNode recipes = assertInstanceOf(JsonNode.ArrayNode.class, json.get("recipes"));
+        var resolver = new SchemaResolver(SCHEMAS, "1.21.2");
+
+        List<List<String>> keys = recipes.items().stream()
+            .map(item -> resolver.fields(root, List.of(json, recipes, item)).stream()
+                .map(SchemaMember.Field::key).toList())
+            .toList();
+
+        assertEquals(List.of(
+            List.of("type", "show_notification", "group", "pattern"), List.of("type", "group", "input")), keys);
+    }
+
+    @Test
+    public void followsFieldsThatDependOnTheirNeighbours() {
+        SchemaType entry = struct(field("weight", new SchemaType.Bool()));
+        var schemas = new MinecraftSchemas(Map.of(), Map.of("config", Map.of(
+            "single", always(entry), "many", always(new SchemaType.ListOf(entry)))));
+        SchemaType root = struct(field("type", new SchemaType.Any()), field("config", lookup("config", "type")));
+
+        assertEquals(new SchemaType.Union(List.of(always(entry))),
+            typeAt("1.21.2", schemas, root, "{\"type\": \"single\", \"config\": {|}}"));
+        assertEquals(new SchemaType.Union(List.of(always(entry))),
+            typeAt("1.21.2", schemas, root, "{\"type\": \"many\", \"config\": [{|}]}"));
+    }
+
+    @Test
+    public void findsNoItemTypeWithoutAList() {
+        SchemaType root = struct(field("value", struct(field("a", new SchemaType.Bool()))));
+
+        assertEquals(new SchemaType.Union(List.of()), typeAt("1.21.2", SCHEMAS, root, "{\"value\": [{|}]}"));
+    }
+
+    @Test
+    public void goesDownIntoTheValuesOfChosenNames() {
+        SchemaType ingredient = struct(field("item", new SchemaType.Bool()));
+        SchemaType keys = struct(
+            spread(struct(entry(new SchemaType.Text(null), ingredient)), SchemaVersionRange.ALL));
+        SchemaType root = struct(field("key", keys));
+
+        assertEquals(new SchemaType.Union(List.of(always(ingredient))),
+            typeAt("1.21.2", SCHEMAS, root, "{\"key\": {\"#\": {|}}}"));
+        assertEquals(List.of(), fields("1.21.2", keys, "{\"#\": {}}"));
+    }
+
+    @Test
+    public void leavesOutChosenNamesTheReleaseDoesNotHave() {
+        SchemaType root = struct(new SchemaMember.MapEntry(new SchemaType.Text(null), new SchemaType.Bool(),
+            since("1.21.5")));
+
+        assertEquals(new SchemaType.Union(List.of()), typeAt("1.21.4", SCHEMAS, root, "{\"a\": tr|}"));
+        assertEquals(new SchemaType.Union(List.of(always(new SchemaType.Bool()))),
+            typeAt("1.21.5", SCHEMAS, root, "{\"a\": tr|}"));
+    }
+
+    @Test
+    public void prefersNamedPropertiesToChosenNames() {
+        SchemaType number = new SchemaType.Numeric(false, null, null);
+        SchemaType root = struct(entry(new SchemaType.Text(null), number),
+            field("rescale", new SchemaType.Bool()), field("unresolved", new SchemaType.Reference("Missing")));
+
+        assertEquals(new SchemaType.Union(List.of(always(new SchemaType.Bool()))),
+            typeAt("1.21.2", SCHEMAS, root, "{\"rescale\": tr|}"));
+        assertEquals(new SchemaType.Union(List.of(always(number))),
+            typeAt("1.21.2", SCHEMAS, root, "{\"x\": 1|}"));
+        assertEquals(new SchemaType.Union(List.of()),
+            typeAt("1.21.2", SCHEMAS, root, "{\"unresolved\": 1|}"));
+    }
+
+    @Test
+    public void findsTheTypeOfChosenNames() {
+        SchemaType context = new SchemaType.Literal(new JsonPrimitive("gui"), null);
+        var schemas = new MinecraftSchemas(Map.of("Context", always(context)), Map.of());
+        SchemaType root = struct(field("fixed", new SchemaType.Bool()),
+            entry(new SchemaType.Reference("Context"), new SchemaType.Bool()));
+
+        assertEquals(new SchemaType.Union(List.of(always(context))), typeAt("1.21.2", schemas, root, "{\"g|"));
+        assertEquals(new SchemaType.Union(List.of()), typeAt("1.21.2", SCHEMAS, RECIPE, "{\"ty|"));
+    }
+
+    @Test
+    public void followsTheNameOfTheProperty() {
+        SchemaType food = struct(field("nutrition", new SchemaType.Bool()));
+        var schemas = new MinecraftSchemas(Map.of(), Map.of("component", Map.of("food", always(food))));
+        SchemaType root = struct(field("components", struct(
+            entry(new SchemaType.Text("component"), lookup("component", "%key")))));
+
+        for (String name : List.of("food", "minecraft:food")) {
+            assertEquals(new SchemaType.Union(List.of(always(food))),
+                typeAt("1.21.2", schemas, root, "{\"components\": {\"" + name + "\": {|}}}"), name);
+        }
+
+        assertEquals(new SchemaType.Union(List.of()),
+            typeAt("1.21.2", schemas, root, "{\"components\": {\"mymod:food\": {|}}}"));
+    }
+
+    @Test
+    public void readsValuesAboveTheObject() {
+        SchemaType chest = struct(field("items", new SchemaType.Bool()));
+        var schemas = new MinecraftSchemas(Map.of(), Map.of("block", Map.of("chest", always(chest))));
+        SchemaType included = struct(field("state", new SchemaType.Any()), field("data", struct(
+            spread(lookup("block", "%parent", "state", "id"), SchemaVersionRange.ALL))));
+        SchemaType value = struct(field("state", new SchemaType.Any()), field("outer", struct(
+            field("data", lookup("block", "%parent", "state", "id")))));
+
+        assertEquals(List.of("items"), fieldsAt(schemas, included, """
+            {"state": {"id": "minecraft:chest"}, "data": {|}}
+            """));
+        assertEquals(List.of("items"), fieldsAt(schemas, value, """
+            {"state": {"id": "minecraft:chest"}, "outer": {"data": {|}}}
+            """));
+        assertEquals(List.of(), fieldsAt(schemas, value, "{\"outer\": {\"data\": {|}}}"));
+    }
+
+    @Test
+    public void countsArraysAsALevel() {
+        SchemaType argument = struct(field("alpha", new SchemaType.Bool()));
+        var schemas = new MinecraftSchemas(Map.of(), Map.of("modifier", Map.of("blend", always(argument))));
+        SchemaType frames = struct(field("modifier", new SchemaType.Any()), field("keyframes",
+            new SchemaType.ListOf(struct(field("value", lookup("modifier", "%parent", "%parent", "modifier"))))));
+        SchemaType items = struct(field("modifier", new SchemaType.Any()),
+            field("arguments", new SchemaType.ListOf(lookup("modifier", "%parent", "modifier"))));
+
+        assertEquals(List.of("alpha"), fieldsAt(schemas, frames, """
+            {"modifier": "blend", "keyframes": [{"value": {|}}]}
+            """));
+        assertEquals(List.of("alpha"), fieldsAt(schemas, items, """
+            {"modifier": "blend", "arguments": [{|}]}
+            """));
+    }
+
+    @Test
+    public void toleratesPathsAboveTheRoot() {
+        SchemaType root = struct(field("value", lookup("display", "%parent", "%parent", "%parent", "id")));
+
+        assertEquals(List.of("background"), fieldsAt(SCHEMAS, root, "{\"value\": {|}}"));
+        assertEquals(List.of("background"), fields("1.21.2", lookup("display", "%key"), "{}"));
+    }
+
+    @Test
+    public void usesUnknownEntriesWhenMissingKeysHaveNoEntry() {
+        var schemas = new MinecraftSchemas(Map.of(), Map.of("block", Map.of(
+            "%unknown", always(struct(field("id", new SchemaType.Bool()))))));
+
+        assertEquals(List.of("id"), fieldsAt(schemas, lookup("block", "type"), "{|}"));
+    }
+
+    @Test
+    public void fallsBackToEveryEntry() {
+        Map<String, SchemaVariant> table = new LinkedHashMap<>();
+        table.put("axis", always(struct(field("axis", new SchemaType.Bool()))));
+        table.put("creaking", new SchemaVariant(struct(field("natural", new SchemaType.Bool())), since("1.21.4")));
+        var schemas = new MinecraftSchemas(Map.of(), Map.of("states", table));
+
+        assertEquals(List.of("axis"),
+            fieldsAt(schemas, new SchemaType.Dispatch("states", new DispatchKey.Fixed("%fallback")), "{|}"));
+        assertEquals(List.of(), fieldsAt(schemas, lookup("states", "type"), "{\"type\": \"%fallback\"|}"));
+    }
+
+    @Test
+    public void followsEntriesThatDoNotUseTheTemplateArguments() {
+        var schemas = new MinecraftSchemas(Map.of(), Map.of("provider", Map.of(
+            "%none", always(struct(field("value", new SchemaType.Bool()))))));
+
+        assertEquals(List.of("value"),
+            fieldsAt(schemas, concrete(lookup("provider", "type"), new SchemaType.Bool()), "{|}"));
+    }
+
+    @Test
+    public void findsNoFieldsOutsideObjects() {
+        var resolver = new SchemaResolver(SCHEMAS, "1.21.2");
+
+        assertEquals(List.of(), resolver.fields(RECIPE, List.of()));
+        assertEquals(List.of(), resolver.fields(RECIPE, List.of(new JsonNode.WordNode("1", 0, 1))));
+    }
+
+    @Test
+    public void keepsEveryFormOfAValue() {
+        SchemaType flag = new SchemaType.Bool();
+        SchemaType nested = struct(field("a", flag));
+        SchemaType root = new SchemaType.Union(List.of(
+            always(struct(field("value", flag))), always(struct(field("value", nested)))));
+
+        assertEquals(new SchemaType.Union(List.of(always(flag), always(nested))),
+            typeAt("1.21.2", SCHEMAS, root, "{\"value\": {|}}"));
+    }
+
+    @Test
+    public void findsNoTypeForWhatTheSchemaDoesNotDescribe() {
+        SchemaType root = struct(field("known", new SchemaType.Bool()));
+
+        assertEquals(new SchemaType.Union(List.of()), typeAt("1.21.2", SCHEMAS, root, "{\"unknown\": {|}}"));
+        assertEquals(new SchemaType.Union(List.of()), typeAt("1.21.2", SCHEMAS, root, "{\"known\": {\"a\": {|}}}"));
     }
 
     @Test
@@ -182,15 +470,44 @@ public class SchemaResolverTest {
     }
 
     @Test
+    public void followsTheTypeInJsonThatIsNotClosed() {
+        for (String json : List.of("{\"type\": \"crafting_transmute\"", "{\"type\": \"crafting_transmute",
+            "{\"type\": \"crafting_transmute\", \"in")) {
+            assertEquals(List.of("type", "group", "input"), fields("1.21.2", RECIPE, json), json);
+        }
+    }
+
+    @Test
+    public void usesTheLastOfRepeatedProperties() {
+        assertEquals(List.of("type", "group", "input"), fields("1.21.2", RECIPE, """
+            {"type": "crafting_shaped", "type": "crafting_transmute"}
+            """));
+    }
+
+    @Test
     public void toleratesNamesTheSchemasDoNotDefine() {
         assertEquals(List.of(), fields("1.21.2", new SchemaType.Reference("Missing"), "{}"));
         assertEquals(List.of(), fields("1.21.2", lookup("missing_table", "type"), TRANSMUTE));
     }
 
     private static List<String> fields(String release, SchemaType type, String json) {
-        JsonObject object = JsonParser.parseString(json).getAsJsonObject();
-        return new SchemaResolver(SCHEMAS, release).fields(type, object).stream()
+        return new SchemaResolver(SCHEMAS, release).fields(type, List.of(object(json))).stream()
             .map(SchemaMember.Field::key).toList();
+    }
+
+    private static SchemaType typeAt(String release, MinecraftSchemas schemas, SchemaType root, String jsonWithCaret) {
+        JsonNode.ObjectNode object = object(jsonWithCaret.replace("|", ""));
+        return new SchemaResolver(schemas, release).typeAt(root, object.pathTo(jsonWithCaret.indexOf('|')));
+    }
+
+    private static List<String> fieldsAt(MinecraftSchemas schemas, SchemaType root, String jsonWithCaret) {
+        JsonNode.ObjectNode object = object(jsonWithCaret.replace("|", ""));
+        return new SchemaResolver(schemas, "1.21.2").fields(root, object.pathTo(jsonWithCaret.indexOf('|'))).stream()
+            .map(SchemaMember.Field::key).toList();
+    }
+
+    private static JsonNode.ObjectNode object(String json) {
+        return assertInstanceOf(JsonNode.ObjectNode.class, JsonTreeParser.parse(json));
     }
 
     private static SchemaVariant always(SchemaType type) {
@@ -219,6 +536,10 @@ public class SchemaResolverTest {
 
     private static SchemaMember spread(SchemaType type, SchemaVersionRange versions) {
         return new SchemaMember.Spread(type, versions);
+    }
+
+    private static SchemaMember entry(SchemaType key, SchemaType value) {
+        return new SchemaMember.MapEntry(key, value, SchemaVersionRange.ALL);
     }
 
     private static SchemaType lookup(String registry, String... path) {
