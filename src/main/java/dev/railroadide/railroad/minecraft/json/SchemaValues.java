@@ -28,7 +28,8 @@ public final class SchemaValues {
     public static @Nullable String findProblem(FileSchema schema, List<JsonNode> path) {
         JsonNode value = path.getLast();
         List<SchemaType> forms = schema.resolver().formsAt(schema.rootType(), path);
-        if (forms.isEmpty() || value instanceof JsonNode.WordNode word && !isBoolean(word) && readNumber(word) == null)
+        if (forms.isEmpty() || value instanceof JsonNode.WordNode && value.asBoolean().isEmpty()
+            && value.asNumber().isEmpty())
             return null;
 
         if (forms.stream().noneMatch(form -> accepts(form, value)))
@@ -66,8 +67,8 @@ public final class SchemaValues {
             case SchemaType.Struct _ -> value instanceof JsonNode.ObjectNode;
             case SchemaType.ListOf _ -> value instanceof JsonNode.ArrayNode;
             case SchemaType.Text _ -> value instanceof JsonNode.StringNode;
-            case SchemaType.Bool _ -> value instanceof JsonNode.WordNode word && isBoolean(word);
-            case SchemaType.Numeric numeric -> value instanceof JsonNode.WordNode word && accepts(numeric, word);
+            case SchemaType.Bool _ -> value.asBoolean().isPresent();
+            case SchemaType.Numeric numeric -> value.asNumber().filter(number -> accepts(numeric, number)).isPresent();
             // Mods can add their own values to the fixed ones of the game.
             case SchemaType.Literal literal -> isEqual(literal.value(), value)
                 || literal.value().isString() && value instanceof JsonNode.StringNode string
@@ -76,10 +77,8 @@ public final class SchemaValues {
         };
     }
 
-    private static boolean accepts(SchemaType.Numeric numeric, JsonNode.WordNode word) {
-        BigDecimal number = readNumber(word);
-        return number != null
-            && (!numeric.whole() || number.signum() == 0 || number.stripTrailingZeros().scale() <= 0)
+    private static boolean accepts(SchemaType.Numeric numeric, BigDecimal number) {
+        return (!numeric.whole() || number.signum() == 0 || number.stripTrailingZeros().scale() <= 0)
             && (numeric.min() == null || number.doubleValue() >= numeric.min())
             && (numeric.max() == null || number.doubleValue() <= numeric.max());
     }
@@ -95,11 +94,8 @@ public final class SchemaValues {
         return switch (value) {
             case JsonNode.StringNode string -> expected.isString()
                 && withoutNamespace(string.value()).equals(withoutNamespace(expected.getAsString()));
-            case JsonNode.WordNode word when expected.isNumber() -> {
-                BigDecimal number = readNumber(word);
-                yield number != null && number.compareTo(expected.getAsBigDecimal()) == 0;
-            }
-
+            case JsonNode.WordNode word when expected.isNumber() ->
+                word.asNumber().filter(number -> number.compareTo(expected.getAsBigDecimal()) == 0).isPresent();
             case JsonNode.WordNode word -> expected.isBoolean() && word.text().equals(expected.getAsString());
             default -> false;
         };
@@ -107,18 +103,6 @@ public final class SchemaValues {
 
     private static String withoutNamespace(String id) {
         return id.startsWith("minecraft:") ? id.substring("minecraft:".length()) : id;
-    }
-
-    private static boolean isBoolean(JsonNode.WordNode word) {
-        return word.text().equals("true") || word.text().equals("false");
-    }
-
-    private static @Nullable BigDecimal readNumber(JsonNode.WordNode word) {
-        try {
-            return new BigDecimal(word.text());
-        } catch (NumberFormatException _) {
-            return null;
-        }
     }
 
     /**
