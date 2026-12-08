@@ -10,15 +10,36 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * Answers questions about the schemas for one release of Minecraft.
+ */
 public final class SchemaResolver {
     private final MinecraftSchemas schemas;
     private final String release;
 
+    /**
+     * Creates a resolver for a release.
+     *
+     * @param schemas schemas to look in
+     * @param release ID of a release, or of a preview to treat as its release
+     */
     public SchemaResolver(MinecraftSchemas schemas, String release) {
         this.schemas = schemas;
         this.release = release;
     }
 
+    /**
+     * Lists the properties that an object can have. If the object can take several forms, this includes the properties
+     * of
+     * each of them, so a name can occur more than once.
+     *
+     * @param type type of the object
+     * @param json the object as written so far, which can decide what else it can contain
+     * @return properties in the order of the schema, or an empty list if none are known
+     * @throws IllegalArgumentException if the schema limits a part to some releases and the ID of this resolver's
+     *             release
+     *             does not start with a release number
+     */
     public List<SchemaMember.Field> fields(SchemaType type, JsonObject json) {
         List<SchemaMember.Field> fields = new ArrayList<>();
         collectFields(type, json, fields);

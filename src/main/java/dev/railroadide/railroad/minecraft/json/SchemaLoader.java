@@ -11,10 +11,19 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * Reads the compiled form of the vanilla-mcdoc schemas, which Spyglass publishes as JSON.
+ */
 public final class SchemaLoader {
     private SchemaLoader() {
     }
 
+    /**
+     * Reads every type and dispatcher table. Kinds of types that are not supported become {@link SchemaType.Any}.
+     *
+     * @param reader source of the JSON, which is not closed
+     * @return the schemas for all releases
+     */
     public static MinecraftSchemas load(Reader reader) {
         JsonObject root = JsonParser.parseReader(reader).getAsJsonObject();
 
