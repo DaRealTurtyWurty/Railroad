@@ -7,9 +7,11 @@ import dev.railroadide.railroad.ide.sst.document.api.DocumentVersion;
 import dev.railroadide.railroad.ide.sst.document.api.TextDocumentSnapshot;
 import dev.railroadide.railroad.minecraft.json.FileSchema;
 import dev.railroadide.railroad.minecraft.json.MinecraftSchemas;
+import dev.railroadide.railroad.minecraft.json.ResourceTypes;
 import dev.railroadide.railroad.minecraft.json.SchemaMember;
 import dev.railroadide.railroad.minecraft.json.SchemaResolver;
 import dev.railroadide.railroad.minecraft.json.SchemaType;
+import dev.railroadide.railroad.minecraft.json.SchemaVariant;
 import dev.railroadide.railroad.minecraft.json.SchemaVersionRange;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
@@ -77,6 +79,23 @@ public class JsonDiagnosticsProviderTest {
     }
 
     @Test
+    public void acceptsExtrasInModels() {
+        FileSchema model = modelSchema();
+        String extras = "{\"groups\": [], \"texture_size\": [], \"render_type\": \"cutout\", \"elements\": [{\"name\": 1}]}";
+
+        assertEquals(List.of(), marked(model, extras));
+        assertEquals(List.of("\"parnet\"", "\"form\""),
+            marked(model, "{\"parnet\": 1, \"groups\": [], \"elements\": [{\"form\": []}]}"));
+        assertEquals(List.of("\"groups\"", "\"render_type\""), marked("{\"groups\": [], \"render_type\": 1}"));
+    }
+
+    @Test
+    public void acceptsAnyPropertyNextToACustomModelLoader() {
+        assertEquals(List.of("\"form\""), marked(modelSchema(),
+            "{\"loader\": \"neoforge:obj\", \"flip_v\": true, \"elements\": [{\"form\": []}]}"));
+    }
+
+    @Test
     public void checksUnfinishedJson() {
         assertEquals(List.of("{", "\"goup\""), marked("{\"goup\": 1, \"result\": {"));
         assertEquals(List.of(), marked(""));
@@ -89,8 +108,22 @@ public class JsonDiagnosticsProviderTest {
         assertEquals(List.of(), compute(SCHEMA, DocumentUri.virtual("generated", "/sword.json"), "{\"goup\": 1}"));
     }
 
+    private static FileSchema modelSchema() {
+        SchemaType model = struct(field("parent", new SchemaType.Any()),
+            field("elements", new SchemaType.ListOf(struct(field("from", new SchemaType.Any())))));
+        var schemas = new MinecraftSchemas(Map.of(),
+            Map.of("minecraft:resource", Map.of("model", new SchemaVariant(model, SchemaVersionRange.ALL))));
+        SchemaType rootType = ResourceTypes.find(schemas, "26.1", Path.of("assets/mymod/models/item/sword.json"))
+            .orElseThrow();
+        return new FileSchema(new SchemaResolver(schemas, "26.1"), rootType);
+    }
+
     private static List<String> marked(String json) {
-        return compute(SCHEMA, DocumentUri.fromPath(FILE), json).stream()
+        return marked(SCHEMA, json);
+    }
+
+    private static List<String> marked(FileSchema schema, String json) {
+        return compute(schema, DocumentUri.fromPath(FILE), json).stream()
             .map(diagnostic -> marked(json, diagnostic)).toList();
     }
 

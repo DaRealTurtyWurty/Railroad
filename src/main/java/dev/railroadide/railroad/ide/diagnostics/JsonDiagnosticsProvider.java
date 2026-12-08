@@ -6,7 +6,9 @@ import dev.railroadide.railroad.ide.language.impl.json.JsonTreeParser;
 import dev.railroadide.railroad.ide.sst.document.api.DocumentSnapshot;
 import dev.railroadide.railroad.ide.sst.document.api.Location;
 import dev.railroadide.railroad.ide.sst.document.api.TextDocumentSnapshot;
+import dev.railroadide.railroad.minecraft.json.DispatchKey;
 import dev.railroadide.railroad.minecraft.json.FileSchema;
+import dev.railroadide.railroad.minecraft.json.SchemaType;
 import org.jetbrains.annotations.NotNull;
 
 import java.nio.file.Path;
@@ -29,6 +31,12 @@ public final class JsonDiagnosticsProvider implements DiagnosticsProvider<Editor
      */
     public static final String UNKNOWN_PROPERTY = "JSON_UNKNOWN_PROPERTY";
     private static final String SOURCE = "railroad:json";
+    private static final SchemaType MODEL = new SchemaType.Dispatch("minecraft:resource",
+        new DispatchKey.Fixed("model"));
+    private static final Set<String> BLOCKBENCH_NAMES = Set.of("color", "credit", "format_version", "groups", "name",
+        "texture_size");
+    private static final Set<String> MOD_LOADER_NAMES = Set.of("forge_data", "loader", "neoforge_data", "render_type",
+        "transform", "visibility");
 
     private final Function<Path, Optional<FileSchema>> schemas;
 
@@ -78,7 +86,7 @@ public final class JsonDiagnosticsProvider implements DiagnosticsProvider<Editor
     ) {
         for (JsonNode.Property property : schema.resolver().unknownProperties(schema.rootType(), path)) {
             JsonNode.StringNode key = property.key();
-            if (!key.value().contains(":") && !key.value().startsWith("_")) {
+            if (!isExtra(schema, path, key.value())) {
                 diagnostics.add(warning(document, key, UNKNOWN_PROPERTY, "Unknown property '" + key.value() + "'"));
             }
         }
@@ -88,6 +96,19 @@ public final class JsonDiagnosticsProvider implements DiagnosticsProvider<Editor
             childPath.add(child);
             check(document, schema, childPath, diagnostics);
         }
+    }
+
+    private static boolean isExtra(FileSchema schema, List<JsonNode> path, String name) {
+        if (name.contains(":") || name.startsWith("_"))
+            return true;
+
+        if (!schema.rootType().equals(MODEL))
+            return false;
+
+        // A custom model loader can read any property of the model.
+        boolean hasLoader = path.size() == 1 && path.getFirst() instanceof JsonNode.ObjectNode model
+            && model.get("loader") != null;
+        return hasLoader || BLOCKBENCH_NAMES.contains(name) || MOD_LOADER_NAMES.contains(name);
     }
 
     private static EditorDiagnostic.TextEditorDiagnostic warning(
