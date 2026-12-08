@@ -11,9 +11,11 @@ import dev.railroadide.railroad.ide.sst.document.api.DocumentId;
 import dev.railroadide.railroad.ide.sst.provider.api.*;
 import dev.railroadide.railroad.ide.syntaxhighlighting.JsonSyntaxHighlighting;
 import dev.railroadide.railroad.ide.ui.JsonCodeEditorPane;
+import dev.railroadide.railroad.ide.ui.JsonResourcePane;
 import dev.railroadide.railroad.ide.ui.codeeditor.CodeEditorConfig;
 import dev.railroadide.railroad.minecraft.json.FileSchema;
 import dev.railroadide.railroad.plugin.spi.dto.Project;
+import javafx.beans.property.SimpleObjectProperty;
 
 import java.nio.file.Path;
 import java.util.Optional;
@@ -40,10 +42,10 @@ public final class JsonLanguageSupport extends BaseLanguageSupport {
             file,
             CodeEditorConfig.fromLanguageSupport(project, file, this, JsonSyntaxHighlighting::computeHighlighting),
             Services.MINECRAFT_SCHEMAS);
-        return new EditorOpenView(
-            editor,
-            editor,
-            languageId());
+        var pane = new JsonResourcePane(project, editor, Services.MINECRAFT_SCHEMAS);
+        return new EditorOpenView(pane, new SimpleObjectProperty<>(editor), editor.textEditorAccess(), languageId(),
+            _ -> {
+            }, pane::rebind, pane::close);
     }
 
     @Override

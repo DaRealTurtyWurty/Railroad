@@ -14,6 +14,7 @@ import dev.railroadide.railroad.ide.WorkspaceModes;
 import dev.railroadide.railroad.ide.language.LanguageSupports;
 import dev.railroadide.railroad.ide.runconfig.RunConfigurationTypes;
 import dev.railroadide.railroad.ide.ui.WorkspaceContentTargets;
+import dev.railroadide.railroad.ide.ui.resource.JsonResourceViews;
 import dev.railroadide.railroad.java.JDKManager;
 import dev.railroadide.railroad.localization.L18n;
 import dev.railroadide.railroad.localization.Languages;
@@ -155,6 +156,7 @@ public class Railroad extends Application {
             new InitializationStep("Scanning language files", Languages::initialize),
             new InitializationStep("Loading settings", Settings::initialize),
             new InitializationStep("Registering language supports", LanguageSupports::initialize),
+            new InitializationStep("Registering resource views", JsonResourceViews::initialize),
             new InitializationStep("Preparing settings handler", SettingsHandler::init),
             new InitializationStep("Preparing themes", ThemeManager::init),
             new InitializationStep("Finding Java versions", JDKManager::refreshJDKs),

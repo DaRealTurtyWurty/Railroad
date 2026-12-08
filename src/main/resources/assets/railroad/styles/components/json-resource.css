@@ -1,0 +1,8 @@
+.json-resource {
+    -fx-background-color: -color-bg-default;
+}
+
+.json-resource > .split-pane {
+    -fx-background-insets: 0;
+    -fx-padding: 0;
+}
