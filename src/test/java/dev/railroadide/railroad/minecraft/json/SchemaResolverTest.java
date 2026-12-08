@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -431,6 +432,102 @@ public class SchemaResolverTest {
     }
 
     @Test
+    public void listsTheStringsAValueCanBe() {
+        SchemaType frame = new SchemaType.Union(List.of(
+            always(literal(new JsonPrimitive("task"))),
+            always(literal(new JsonPrimitive(1))),
+            always(new SchemaType.Reference("Goal")),
+            new SchemaVariant(literal(new JsonPrimitive("secret")), since("26.1"))));
+        var schemas = new MinecraftSchemas(Map.of("Goal", always(literal(new JsonPrimitive("goal")))), Map.of());
+        SchemaType root = struct(field("frame", frame), field("id", new SchemaType.Text("item")));
+
+        assertEquals(List.of("task", "goal"), choices("1.21.2", schemas, root, "{\"frame\": \"|\"}"));
+        assertEquals(List.of("task", "goal", "secret"), choices("26.1", schemas, root, "{\"frame\": \"|\"}"));
+        assertEquals(List.of(), choices("26.1", schemas, root, "{\"id\": \"|\"}"));
+        assertEquals(List.of(), choices("26.1", schemas, root, "{|}"));
+    }
+
+    @Test
+    public void listsTheNamesAnAuthorCanChoose() {
+        SchemaType root = struct(field("fixed", literal(new JsonPrimitive("value"))),
+            entry(literal(new JsonPrimitive("gui")), new SchemaType.Bool()));
+
+        assertEquals(List.of("gui"), choices("1.21.2", SCHEMAS, root, "{\"|\"}"));
+        assertEquals(List.of("value"), choices("1.21.2", SCHEMAS, root, "{\"fixed\": \"|\"}"));
+    }
+
+    @Test
+    public void listsTheTypesThatDecideWhatAnObjectContains() {
+        MinecraftSchemas schemas = tables();
+        SchemaType root = struct(field("type", new SchemaType.Text("recipe_serializer")),
+            spread(lookup("recipe", "type"), SchemaVersionRange.ALL));
+
+        for (String json : List.of("{\"type\": \"|\"}", "{\"type\": \"minecraft:smel|\"}",
+            "{\"type\": \"mymod:x|\"}")) {
+            assertEquals(List.of("minecraft:shaped", "minecraft:smelting"), choices("1.21.2", schemas, root, json),
+                json);
+        }
+
+        assertEquals(List.of("minecraft:shaped", "minecraft:smelting", "minecraft:transmute"),
+            choices("26.1", schemas, root, "{\"type\": \"|\"}"));
+    }
+
+    @Test
+    public void listsTypesOfNestedObjects() {
+        SchemaType function = struct(field("function", new SchemaType.Text("loot_function_type")),
+            spread(lookup("function", "function"), SchemaVersionRange.ALL));
+        SchemaType root = struct(field("functions", new SchemaType.ListOf(function)));
+
+        assertEquals(List.of("minecraft:set_count"),
+            choices("26.1", tables(), root, "{\"functions\": [{}, {\"function\": \"|\"}]}"));
+    }
+
+    @Test
+    public void listsTheTypesThatDecideWhatAFieldContains() {
+        SchemaType feature = new SchemaType.Reference("Feature");
+        Map<String, SchemaVariant> features = new TreeMap<>(Map.of(
+            "patch", always(struct(field("feature", feature))), "tree", always(struct())));
+        var schemas = new MinecraftSchemas(Map.of("Feature", always(struct(
+            field("type", new SchemaType.Text("feature")),
+            new SchemaMember.Field("config", lookup("feature", "type"), false, null,
+                new SchemaVersionRange(null, "26.3")),
+            spread(lookup("feature", "type"), since("26.3"))))), Map.of("feature", features));
+        List<String> types = List.of("minecraft:patch", "minecraft:tree");
+
+        assertEquals(types, choices("26.1", schemas, feature, "{\"type\": \"|\"}"));
+        assertEquals(types, choices("26.1", schemas, feature,
+            "{\"type\": \"minecraft:patch\", \"config\": {\"feature\": {\"type\": \"|\"}}}"));
+        assertEquals(types, choices("26.3", schemas, feature, "{\"type\": \"|\"}"));
+        assertEquals(types, choices("26.3", schemas, feature,
+            "{\"type\": \"minecraft:patch\", \"feature\": {\"type\": \"|\"}}"));
+    }
+
+    @Test
+    public void listsTypesOnlyFromTheTableInUse() {
+        SchemaType id = new SchemaType.Text("id");
+        SchemaType root = struct(field("type", id), field("group", new SchemaType.Text(null)), field("other", id),
+            spread(lookup("recipe", "group"), SchemaVersionRange.ALL),
+            spread(lookup("recipe", "%parent", "type"), SchemaVersionRange.ALL),
+            spread(lookup("missing", "type"), SchemaVersionRange.ALL),
+            spread(lookup("function", "type"), since("26.1")));
+
+        assertEquals(List.of(), choices("1.21.2", tables(), root, "{\"type\": \"|\"}"));
+        assertEquals(List.of("minecraft:set_count"), choices("26.1", tables(), root, "{\"type\": \"|\"}"));
+        assertEquals(List.of(), choices("26.1", tables(), root, "{\"group\": \"|\"}"));
+        assertEquals(List.of(), choices("26.1", tables(), root, "{\"other\": \"|\"}"));
+    }
+
+    @Test
+    public void listsNoTypesOutsidePropertyValues() {
+        SchemaType id = new SchemaType.Text("id");
+        SchemaType root = struct(field("ids", new SchemaType.ListOf(id)), entry(id, new SchemaType.Any()),
+            spread(lookup("recipe", "ids"), SchemaVersionRange.ALL));
+
+        assertEquals(List.of(), choices("26.1", tables(), root, "{\"|\"}"));
+        assertEquals(List.of(), choices("26.1", tables(), root, "{\"ids\": [\"|\"]}"));
+    }
+
+    @Test
     public void findsNoFieldsOutsideObjects() {
         var resolver = new SchemaResolver(SCHEMAS, "1.21.2");
 
@@ -506,6 +603,23 @@ public class SchemaResolverTest {
             .map(SchemaMember.Field::key).toList();
     }
 
+    private static List<String> choices(
+        String release,
+        MinecraftSchemas schemas,
+        SchemaType root,
+        String jsonWithCaret
+    ) {
+        JsonNode.ObjectNode object = object(jsonWithCaret.replace("|", ""));
+        return new SchemaResolver(schemas, release).choices(root, object.pathTo(jsonWithCaret.indexOf('|')));
+    }
+
+    private static MinecraftSchemas tables() {
+        Map<String, SchemaVariant> recipes = new TreeMap<>(Map.of("%unknown", always(struct()), "shaped",
+            always(struct()), "smelting", always(struct()), "transmute", new SchemaVariant(struct(), since("26.1"))));
+        return new MinecraftSchemas(Map.of(),
+            Map.of("recipe", recipes, "function", Map.of("set_count", always(struct()))));
+    }
+
     private static JsonNode.ObjectNode object(String json) {
         return assertInstanceOf(JsonNode.ObjectNode.class, JsonTreeParser.parse(json));
     }
@@ -536,6 +650,10 @@ public class SchemaResolverTest {
 
     private static SchemaMember spread(SchemaType type, SchemaVersionRange versions) {
         return new SchemaMember.Spread(type, versions);
+    }
+
+    private static SchemaType literal(JsonPrimitive value) {
+        return new SchemaType.Literal(value, null);
     }
 
     private static SchemaMember entry(SchemaType key, SchemaType value) {

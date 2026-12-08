@@ -2,6 +2,7 @@ package dev.railroadide.railroad;
 
 import com.google.gson.Gson;
 import dev.railroadide.logger.Logger;
+import dev.railroadide.railroad.config.ConfigHandler;
 import dev.railroadide.railroad.debug.DebugService;
 import dev.railroadide.railroad.debug.breakpoint.BreakpointService;
 import dev.railroadide.railroad.ide.DefaultDocumentEditorStateService;
@@ -13,12 +14,10 @@ import dev.railroadide.railroad.ide.ui.editor.EditorTabManager;
 import dev.railroadide.railroad.localization.L18n;
 import dev.railroadide.railroad.localization.Language;
 import dev.railroadide.railroad.localization.LocalizationService;
+import dev.railroadide.railroad.minecraft.json.SchemaRepository;
+import dev.railroadide.railroad.minecraft.json.SchemaService;
 import dev.railroadide.railroad.plugin.spi.inspection.LanguageInspectionProvider;
-import dev.railroadide.railroad.plugin.spi.services.ApplicationInfoService;
-import dev.railroadide.railroad.plugin.spi.services.DocumentEditorStateService;
-import dev.railroadide.railroad.plugin.spi.services.IDEStateService;
-import dev.railroadide.railroad.plugin.spi.services.VCSService;
-import dev.railroadide.railroad.plugin.spi.services.WorkspaceService;
+import dev.railroadide.railroad.plugin.spi.services.*;
 import dev.railroadide.railroad.project.creation.ProjectCreationPipelineService;
 import dev.railroadide.railroad.project.creation.ProjectServiceRegistry;
 import dev.railroadide.railroad.project.creation.service.*;
@@ -32,6 +31,7 @@ import javafx.beans.property.ObjectProperty;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.time.InstantSource;
 import java.util.Properties;
 
 /**
@@ -166,6 +166,16 @@ public class Services {
     public static final BreakpointService BREAKPOINT_SERVICE = new BreakpointService();
 
     /**
+     * Provides the schemas of Minecraft's JSON files, which are downloaded when they are first needed.
+     */
+    public static final SchemaService MINECRAFT_SCHEMAS = new SchemaService(
+        new SchemaRepository(
+            Railroad.HTTP_CLIENT,
+            "https://api.spyglassmc.com/vanilla-mcdoc/symbols",
+            ConfigHandler.getConfigDirectory().resolve("minecraft/schemas")),
+        InstantSource.system());
+
+    /**
      * Retrieves a service instance by its class type.
      *
      * @param <T> The type of the service to retrieve.
@@ -209,6 +219,8 @@ public class Services {
             return (T) DEBUG_SERVICE;
         else if (serviceClass == BreakpointService.class)
             return (T) BREAKPOINT_SERVICE;
+        else if (serviceClass == SchemaService.class)
+            return (T) MINECRAFT_SCHEMAS;
 
         throw new IllegalArgumentException("Service " + serviceClass.getName() + " is not available.");
     }

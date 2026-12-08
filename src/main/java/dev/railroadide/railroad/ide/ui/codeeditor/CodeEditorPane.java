@@ -1,8 +1,6 @@
 package dev.railroadide.railroad.ide.ui.codeeditor;
 
 import dev.railroadide.railroad.Railroad;
-import dev.railroadide.railroad.utility.javafx.JavaFXUtils;
-import dev.railroadide.railroad.utility.NameMatcher;
 import dev.railroadide.railroad.Services;
 import dev.railroadide.railroad.command.*;
 import dev.railroadide.railroad.ide.completion.CompletionItem;
@@ -21,11 +19,11 @@ import dev.railroadide.railroad.ide.sst.semantic.api.DefinitionTarget;
 import dev.railroadide.railroad.ide.ui.DiagnosticPane;
 import dev.railroadide.railroad.ide.ui.codeaction.CodeActionController;
 import dev.railroadide.railroad.ide.ui.codeaction.CodeActionMenu;
+import dev.railroadide.railroad.ide.ui.codeeditor.find.EditorFindHost;
 import dev.railroadide.railroad.ide.ui.navigation.UsagesPane;
+import dev.railroadide.railroad.ide.ui.refactor.InlineRenameEditor;
 import dev.railroadide.railroad.ide.ui.refactor.RenameDialog;
 import dev.railroadide.railroad.ide.ui.refactor.WorkspaceEditPreviewView;
-import dev.railroadide.railroad.ide.ui.refactor.InlineRenameEditor;
-import dev.railroadide.railroad.ide.ui.codeeditor.find.EditorFindHost;
 import dev.railroadide.railroad.localization.L18n;
 import dev.railroadide.railroad.plugin.spi.dto.Project;
 import dev.railroadide.railroad.settings.ParameterPopupPosition;
@@ -34,6 +32,8 @@ import dev.railroadide.railroad.settings.keybinds.KeybindContexts;
 import dev.railroadide.railroad.settings.keybinds.KeybindHandler;
 import dev.railroadide.railroad.ui.RRListView;
 import dev.railroadide.railroad.ui.id.UIIds;
+import dev.railroadide.railroad.utility.NameMatcher;
+import dev.railroadide.railroad.utility.javafx.JavaFXUtils;
 import io.github.palexdev.mfxresources.fonts.MFXFontIcon;
 import io.github.palexdev.mfxresources.fonts.fontawesome.FontAwesomeSolid;
 import javafx.animation.PauseTransition;
@@ -42,6 +42,7 @@ import javafx.event.EventHandler;
 import javafx.geometry.Bounds;
 import javafx.geometry.Point2D;
 import javafx.geometry.Pos;
+import javafx.geometry.Rectangle2D;
 import javafx.scene.Node;
 import javafx.scene.control.*;
 import javafx.scene.input.*;
@@ -57,13 +58,12 @@ import javafx.stage.Screen;
 import org.fxmisc.flowless.VirtualFlow;
 import org.fxmisc.richtext.CharacterHit;
 import org.fxmisc.richtext.CodeArea;
+import org.fxmisc.richtext.MultiChangeBuilder;
 import org.fxmisc.richtext.event.MouseOverTextEvent;
 import org.fxmisc.richtext.model.PlainTextChange;
 import org.fxmisc.richtext.model.StyleSpan;
 import org.fxmisc.richtext.model.StyleSpans;
 import org.fxmisc.richtext.model.StyleSpansBuilder;
-import org.fxmisc.richtext.MultiChangeBuilder;
-import org.fxmisc.richtext.model.TwoDimensional.Bias;
 import org.jspecify.annotations.Nullable;
 import org.reactfx.Subscription;
 
@@ -80,7 +80,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
-import javafx.geometry.Rectangle2D;
 
 /**
  * Provides a text editor with configurable highlighting, completion, diagnostics, and signature help.
@@ -2510,7 +2509,9 @@ public class CodeEditorPane extends TextEditorPane {
                 && change.getPosition() >= completionReplacementStart
                 && change.getRemovalEnd() == completionPrefixEnd
                 && inserted.codePoints().allMatch(editorFeatures()::isIdentifierPart);
-            if ("()".equals(inserted) && completionProvider.shouldTrigger(linePrefix(change.getPosition()), "(")) {
+            boolean insertedPair = "()".equals(inserted) || "\"\"".equals(inserted);
+            if (insertedPair
+                && completionProvider.shouldTrigger(linePrefix(change.getPosition()), inserted.substring(0, 1))) {
                 hideAutoComplete();
                 triggerCompletion(change.getPosition());
             } else if (!inserted.isEmpty()

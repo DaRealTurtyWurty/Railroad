@@ -52,11 +52,11 @@ public final class SchemaResolver {
      * can choose, which does not include the properties listed by {@link #fields}.
      *
      * @param rootType type of the whole document
-     * @param path     nodes from the root of the document to the node, such as from {@link JsonNode#pathTo}
+     * @param path nodes from the root of the document to the node, such as from {@link JsonNode#pathTo}
      * @return the root type if the path has no more than one node, otherwise a union of every form the node can take,
-     * which is empty if none are known
+     *         which is empty if none are known
      * @throws IllegalArgumentException if a part of the schema is limited to some releases and the ID given to this
-     *                                  resolver does not start with a release number
+     *             resolver does not start with a release number
      */
     public SchemaType typeAt(SchemaType rootType, List<JsonNode> path) {
         SchemaType type = rootType;
@@ -67,6 +67,70 @@ public final class SchemaResolver {
         return type;
     }
 
+    /**
+     * Lists the known strings that a node can be. These are the fixed values in the schema, and the IDs of the types
+     * if the node decides what the rest of its object contains, such as the type of a recipe. For the name of a
+     * property, these are the names that the author can choose, which does not include the properties listed by
+     * {@link #fields}.
+     *
+     * @param rootType type of the whole document
+     * @param path nodes from the root of the document to the node
+     * @return strings, which can repeat and do not have to be the only ones allowed, or an empty list if none are known
+     * @throws IllegalArgumentException if a part of the schema is limited to some releases and the ID given to this
+     *             resolver does not start with a release number
+     */
+    public List<String> choices(SchemaType rootType, List<JsonNode> path) {
+        List<String> choices = new ArrayList<>();
+        for (SchemaType form : forms(typeAt(rootType, path), new Position(path, nameOf(path)))) {
+            if (form instanceof SchemaType.Literal literal && literal.value().isString()) {
+                choices.add(literal.value().getAsString());
+            } else if (form instanceof SchemaType.Text(String registry) && registry != null) {
+                choices.addAll(typeIds(rootType, path));
+            }
+        }
+
+        return choices;
+    }
+
+    private List<String> typeIds(SchemaType rootType, List<JsonNode> path) {
+        String name = nameOf(path);
+        if (name == null)
+            return List.of();
+
+        List<JsonNode> objectPath = path.subList(0, path.size() - 1);
+        var typeKey = new DispatchKey.Lookup(List.of(name));
+        List<String> ids = new ArrayList<>();
+        for (SchemaType form : forms(typeAt(rootType, objectPath), new Position(objectPath, nameOf(objectPath)))) {
+            if (!(form instanceof SchemaType.Struct(List<SchemaMember> members)))
+                continue;
+
+            for (SchemaMember member : members) {
+                SchemaType type = switch (member) {
+                    case SchemaMember.Spread spread when spread.versions().contains(release) -> spread.type();
+                    case SchemaMember.Field field when field.versions().contains(release) -> field.type();
+                    default -> null;
+                };
+
+                if (type instanceof SchemaType.Dispatch(String registry, DispatchKey key) && key.equals(typeKey)) {
+                    ids.addAll(idsIn(registry));
+                }
+            }
+        }
+
+        return ids;
+    }
+
+    private List<String> idsIn(String registry) {
+        List<String> ids = new ArrayList<>();
+        schemas.dispatchers().getOrDefault(registry, Map.of()).forEach((key, variant) -> {
+            if (!key.startsWith("%") && variant.versions().contains(release)) {
+                ids.add("minecraft:" + key);
+            }
+        });
+
+        return ids;
+    }
+
     private SchemaType childType(SchemaType type, List<JsonNode> path) {
         List<JsonNode> parentPath = path.subList(0, path.size() - 1);
         String name = nameOf(path);
@@ -74,7 +138,7 @@ public final class SchemaResolver {
             case JsonNode.ObjectNode _ when name == null -> nameTypes(type, parentPath);
             case JsonNode.ObjectNode _ -> valueTypes(type, parentPath, name);
             case JsonNode.ArrayNode _ -> itemTypes(type, parentPath);
-            case JsonNode.StringNode _, JsonNode.WordNode _ -> List.of();
+            case JsonNode.StringNode _,JsonNode.WordNode _ -> List.of();
         };
 
         var position = new Position(parentPath, name);
@@ -168,7 +232,7 @@ public final class SchemaResolver {
 
     private void collectForms(SchemaType type, Position position, List<SchemaType> forms) {
         switch (type) {
-            case SchemaType.Reference _, SchemaType.Dispatch _, SchemaType.Union _ -> {
+            case SchemaType.Reference _,SchemaType.Dispatch _,SchemaType.Union _ -> {
                 for (SchemaType target : targets(type, position)) {
                     collectForms(target, position, forms);
                 }
