@@ -147,6 +147,30 @@ public class SchemaServiceTest {
         assertSchemas("First");
     }
 
+    @Test
+    public void tellsListenersAboutNewSchemas() throws IOException, InterruptedException {
+        Files.writeString(folder.resolve("symbols.json"), schemas("Saved"));
+        var calls = new AtomicInteger();
+        Runnable listener = calls::incrementAndGet;
+        service.addListener(listener);
+
+        update();
+        assertEquals(2, calls.get());
+
+        status = 503;
+        now = now.plus(Duration.ofDays(1));
+        update();
+        assertEquals(2, calls.get());
+
+        status = 200;
+        type = "Second";
+        service.removeListener(listener);
+        now = now.plus(Duration.ofDays(1));
+        update();
+        assertSchemas("Second");
+        assertEquals(2, calls.get());
+    }
+
     private void update() throws InterruptedException {
         service.schemas();
         finishedUpdates.acquire();

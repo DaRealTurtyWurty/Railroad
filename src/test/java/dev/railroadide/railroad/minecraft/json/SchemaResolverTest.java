@@ -528,6 +528,71 @@ public class SchemaResolverTest {
     }
 
     @Test
+    public void findsUnknownProperties() {
+        SchemaType item = struct(field("id", SchemaVersionRange.ALL), field("count", since("26.1")));
+        SchemaType root = struct(field("group", SchemaVersionRange.ALL), field("result", item),
+            field("items", new SchemaType.ListOf(item)));
+
+        assertEquals(List.of("goup", "x"),
+            unknown("26.1", root, "{|\"goup\": 1, \"group\": 1, \"x\": 1, \"result\": {\"y\": 1}}"));
+        assertEquals(List.of("cuont"),
+            unknown("26.1", root, "{\"x\": 1, \"result\": {|\"id\": 1, \"count\": 1, \"cuont\": 1}}"));
+        assertEquals(List.of("count"), unknown("1.21.2", root, "{\"result\": {|\"id\": 1, \"count\": 1}}"));
+        assertEquals(List.of("x"), unknown("26.1", root, "{\"items\": [{\"y\": 1}, {|\"x\": 1, \"id\": 1}]}"));
+    }
+
+    @Test
+    public void findsPropertiesThatDoNotFitTheType() {
+        for (String type : List.of("smelting", "minecraft:smelting")) {
+            assertEquals(List.of("pattern"),
+                unknown("26.1", typedRoot(), "{|\"type\": \"" + type + "\", \"time\": 1, \"pattern\": 1}"), type);
+        }
+    }
+
+    @Test
+    public void acceptsAnyPropertyIfTheTypeIsNotKnown() {
+        for (String type : List.of("", "\"type\": \"mymod:mixing\", ", "\"type\": 1, ", "\"type\": \"special\", ")) {
+            assertEquals(List.of(), unknown("1.21.2", typedRoot(), "{|" + type + "\"heat\": 1}"), type);
+        }
+
+        assertEquals(List.of("heat"),
+            unknown("26.1", typedRoot(), "{|\"type\": \"minecraft:special\", \"heat\": 1}"));
+    }
+
+    @Test
+    public void acceptsPropertiesOfEveryFormOfAnObject() {
+        SchemaType union = new SchemaType.Union(List.of(always(struct(field("min", SchemaVersionRange.ALL))),
+            always(struct(field("max", SchemaVersionRange.ALL))), always(new SchemaType.Bool())));
+
+        assertEquals(List.of("value"), unknown("26.1", union, "{|\"min\": 1, \"max\": 1, \"value\": 1}"));
+    }
+
+    @Test
+    public void acceptsChosenProperties() {
+        SchemaType key = struct(entry(new SchemaType.Text(null), new SchemaType.Any()));
+        var newEntry = new SchemaMember.MapEntry(new SchemaType.Text(null), new SchemaType.Any(), since("26.1"));
+        SchemaType root = struct(field("key", key), spread(struct(newEntry), SchemaVersionRange.ALL));
+
+        assertEquals(List.of(), unknown("1.21.2", root, "{\"key\": {|\"#\": 1}}"));
+        assertEquals(List.of(), unknown("26.1", root, "{|\"x\": 1}"));
+        assertEquals(List.of("x"), unknown("1.21.2", struct(field("id", key), newEntry), "{|\"x\": 1}"));
+    }
+
+    @Test
+    public void findsNoUnknownPropertiesWithoutAKnownStruct() {
+        SchemaType any = new SchemaType.Union(
+            List.of(always(struct(field("id", SchemaVersionRange.ALL))), always(new SchemaType.Any())));
+        for (SchemaType root : List.of(any, struct(), new SchemaType.Bool(), new SchemaType.Union(List.of()),
+            new SchemaType.Reference("Missing"))) {
+            assertEquals(List.of(), unknown("26.1", root, "{|\"x\": 1}"), root.toString());
+        }
+
+        SchemaType list = struct(field("list", new SchemaType.ListOf(struct(field("id", SchemaVersionRange.ALL)))));
+        assertEquals(List.of(), unknown("26.1", list, "{\"list\": [|{\"x\": 1}]}"));
+        assertEquals(List.of(), new SchemaResolver(tables(), "26.1").unknownProperties(list, List.of()));
+    }
+
+    @Test
     public void findsNoFieldsOutsideObjects() {
         var resolver = new SchemaResolver(SCHEMAS, "1.21.2");
 
@@ -611,6 +676,23 @@ public class SchemaResolverTest {
     ) {
         JsonNode.ObjectNode object = object(jsonWithCaret.replace("|", ""));
         return new SchemaResolver(schemas, release).choices(root, object.pathTo(jsonWithCaret.indexOf('|')));
+    }
+
+    private static SchemaType typedRoot() {
+        return struct(field("type", new SchemaType.Text("recipe_serializer")),
+            spread(lookup("typed", "type"), SchemaVersionRange.ALL));
+    }
+
+    private static List<String> unknown(String release, SchemaType root, String jsonWithCaret) {
+        var schemas = new MinecraftSchemas(Map.of(), Map.of("typed", Map.of(
+            "%unknown", always(struct()),
+            "shaped", always(struct(field("pattern", SchemaVersionRange.ALL))),
+            "smelting", always(struct(field("time", SchemaVersionRange.ALL))),
+            "special", new SchemaVariant(struct(field("time", SchemaVersionRange.ALL)), since("26.1")))));
+        JsonNode.ObjectNode object = object(jsonWithCaret.replace("|", ""));
+        return new SchemaResolver(schemas, release)
+            .unknownProperties(root, object.pathTo(jsonWithCaret.indexOf('|'))).stream()
+            .map(property -> property.key().value()).toList();
     }
 
     private static MinecraftSchemas tables() {

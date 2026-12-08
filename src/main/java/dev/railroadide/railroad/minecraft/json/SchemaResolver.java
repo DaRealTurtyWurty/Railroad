@@ -92,6 +92,55 @@ public final class SchemaResolver {
         return choices;
     }
 
+    /**
+     * Finds the properties of an object that the schema does not have. If the object can have names that the schema
+     * does not list, such as when its type is not known, this does not report any.
+     *
+     * @param rootType type of the whole document
+     * @param path nodes from the root of the document to the object
+     * @return unknown properties in the order of the document, or an empty list if the path does not end at an object
+     * @throws IllegalArgumentException if a part of the schema is limited to some releases and the ID given to this
+     *             resolver does not start with a release number
+     */
+    public List<JsonNode.Property> unknownProperties(SchemaType rootType, List<JsonNode> path) {
+        if (path.isEmpty() || !(path.getLast() instanceof JsonNode.ObjectNode object)
+            || acceptsAnyName(typeAt(rootType, path), new Position(path, nameOf(path))))
+            return List.of();
+
+        Set<String> names = new HashSet<>();
+        for (SchemaMember.Field field : fields(rootType, path)) {
+            names.add(field.key());
+        }
+
+        return object.properties().stream().filter(property -> !names.contains(property.key().value())).toList();
+    }
+
+    private boolean acceptsAnyName(SchemaType type, Position position) {
+        boolean hasNames = false;
+        for (SchemaType form : forms(type, position)) {
+            if (form instanceof SchemaType.Any)
+                return true;
+
+            if (form instanceof SchemaType.Struct(List<SchemaMember> members)) {
+                if (members.isEmpty() || members.stream().anyMatch(member -> addsAnyName(member, position)))
+                    return true;
+
+                hasNames = true;
+            }
+        }
+
+        return !hasNames;
+    }
+
+    private boolean addsAnyName(SchemaMember member, Position position) {
+        return switch (member) {
+            case SchemaMember.Field _ -> false;
+            case SchemaMember.MapEntry entry -> entry.versions().contains(release);
+            case SchemaMember.Spread spread ->
+                spread.versions().contains(release) && acceptsAnyName(spread.type(), position);
+        };
+    }
+
     private List<String> typeIds(SchemaType rootType, List<JsonNode> path) {
         String name = nameOf(path);
         if (name == null)

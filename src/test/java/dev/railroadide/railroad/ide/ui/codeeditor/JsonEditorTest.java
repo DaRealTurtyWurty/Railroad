@@ -1,7 +1,10 @@
 package dev.railroadide.railroad.ide.ui.codeeditor;
 
+import dev.railroadide.railroad.ide.WorkspaceModes;
 import dev.railroadide.railroad.ide.completion.CompletionItem;
 import dev.railroadide.railroad.ide.completion.JsonCompletionProvider;
+import dev.railroadide.railroad.ide.diagnostics.EditorDiagnostic;
+import dev.railroadide.railroad.ide.diagnostics.JsonDiagnosticsProvider;
 import dev.railroadide.railroad.ide.sst.document.api.DefaultDocumentStore;
 import dev.railroadide.railroad.ide.sst.document.api.DocumentId;
 import dev.railroadide.railroad.ide.sst.document.api.WorkspaceConfigurationSnapshot;
@@ -11,7 +14,9 @@ import dev.railroadide.railroad.minecraft.json.DispatchKey;
 import dev.railroadide.railroad.minecraft.json.FileSchema;
 import dev.railroadide.railroad.minecraft.json.MinecraftSchemas;
 import dev.railroadide.railroad.minecraft.json.SchemaMember;
+import dev.railroadide.railroad.minecraft.json.SchemaRepository;
 import dev.railroadide.railroad.minecraft.json.SchemaResolver;
+import dev.railroadide.railroad.minecraft.json.SchemaService;
 import dev.railroadide.railroad.minecraft.json.SchemaType;
 import dev.railroadide.railroad.minecraft.json.SchemaVariant;
 import dev.railroadide.railroad.minecraft.json.SchemaVersionRange;
@@ -23,22 +28,27 @@ import javafx.scene.image.WritableImage;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
 import javafx.stage.Stage;
+import okhttp3.OkHttpClient;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.time.InstantSource;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static dev.railroadide.railroad.ide.ui.codeeditor.CodeEditorRequestTestSupport.*;
 import static org.junit.jupiter.api.Assertions.*;
 
-public class JsonEditorCompletionTest {
+public class JsonEditorTest {
     private static final FileSchema SCHEMA = new FileSchema(
         new SchemaResolver(new MinecraftSchemas(Map.of(), Map.of("model", Map.of(
             "bundle/selected_item", new SchemaVariant(new SchemaType.Any(), SchemaVersionRange.ALL)))), "26.1"),
@@ -47,13 +57,19 @@ public class JsonEditorCompletionTest {
             new SchemaMember.Spread(new SchemaType.Dispatch("model", new DispatchKey.Lookup(List.of("type"))),
                 SchemaVersionRange.ALL))));
 
+    private static final FileSchema PLAIN_SCHEMA = new FileSchema(SCHEMA.resolver(),
+        new SchemaType.Struct(List.of(field("group", new SchemaType.Any()))));
+
     @TempDir
     public Path directory;
+    private final AtomicReference<FileSchema> checkedSchema = new AtomicReference<>(PLAIN_SCHEMA);
+    private SchemaService schemas;
     private JsonCodeEditorPane editor;
     private Stage stage;
 
     @BeforeAll
     public static void initializeFx() throws Exception {
+        WorkspaceModes.initialize();
         startFx();
         onFx(() -> {
             Platform.setImplicitExit(false);
@@ -115,7 +131,82 @@ public class JsonEditorCompletionTest {
         assertEditor("{\"type\":\"minecraft:bundle/selected_item|\"}", List.of());
     }
 
+    @Test
+    public void marksOnlyUnknownProperties() throws Exception {
+        open("{|\"group\": 1, \"goup\": 1}");
+
+        edit(() -> editor.refreshDiagnostics());
+        assertEquals(List.of("Unknown property 'goup'"), onFx(this::messages));
+        assertEquals(List.of(), onFx(() -> List.copyOf(editor.getStyleOfChar(3))));
+        assertEquals(List.of("warning"), onFx(() -> List.copyOf(editor.getStyleOfChar(15))));
+
+        edit(() -> {
+            editor.replaceText("{\"group\": 1}");
+            editor.refreshDiagnostics();
+        });
+
+        assertEquals(List.of(), onFx(this::messages));
+    }
+
+    @Test
+    public void marksSyntaxErrors() throws Exception {
+        open("{|\"group\": 1,}");
+
+        edit(() -> editor.refreshDiagnostics());
+        assertEquals(List.of("Unexpected comma"), onFx(this::messages));
+        assertEquals(List.of("error"), onFx(() -> List.copyOf(editor.getStyleOfChar(11))));
+    }
+
+    @Test
+    public void checksTheDocumentAgainWhenSchemasArrive() throws Exception {
+        checkedSchema.set(null);
+        open("{|\"goup\": 1}");
+        edit(() -> editor.refreshDiagnostics());
+        assertEquals(List.of(), onFx(this::messages));
+
+        checkedSchema.set(PLAIN_SCHEMA);
+        Files.writeString(directory.resolve("symbols.json"), "{\"mcdoc\": {}, \"mcdoc/dispatcher\": {}}");
+        schemas.schemas();
+
+        assertTimeoutPreemptively(Duration.ofSeconds(10), () -> {
+            while (onFx(this::messages).isEmpty()) {
+                Thread.sleep(10);
+            }
+        });
+
+        assertEquals(List.of("Unknown property 'goup'"), onFx(this::messages));
+    }
+
+    @Test
+    public void stopsListeningForSchemasWhenClosed() throws Exception {
+        open("{|}");
+        assertEquals(1, schemaListeners());
+
+        onFx(() -> {
+            editor.close();
+            return null;
+        });
+
+        assertEquals(0, schemaListeners());
+    }
+
+    private int schemaListeners() throws ReflectiveOperationException {
+        Field listeners = SchemaService.class.getDeclaredField("listeners");
+        listeners.setAccessible(true);
+        return ((List<?>) listeners.get(schemas)).size();
+    }
+
+    public static SchemaService schemaService(Path folder) {
+        return new SchemaService(new SchemaRepository(new OkHttpClient(), "http://127.0.0.1:1/", folder),
+            InstantSource.system());
+    }
+
+    private List<String> messages() {
+        return editor.visibleDiagnostics.stream().map(EditorDiagnostic.TextEditorDiagnostic::message).toList();
+    }
+
     private void open(String textWithCaret) throws Exception {
+        schemas = schemaService(directory);
         Path file = directory.resolve("sword.json");
         Files.writeString(file, textWithCaret.replace("|", ""));
         onFx(() -> {
@@ -123,7 +214,10 @@ public class JsonEditorCompletionTest {
             var store = new DefaultDocumentStore("test", new WorkspaceConfigurationSnapshot(0, Set.of()));
             editor = new JsonCodeEditorPane(
                 new RailroadProject(directory, "JSON completion", new WritableImage(1, 1)), DocumentId.create(), file,
-                new CodeEditorConfig("json", provider, null, null, null, null, CancellationToken.none()));
+                new CodeEditorConfig("json", provider,
+                    new JsonDiagnosticsProvider(_ -> Optional.ofNullable(checkedSchema.get())),
+                    null, null, null, CancellationToken.none()),
+                schemas);
             store.publishBacking(editor.captureSnapshot());
             editor.setDocumentStore(store);
             stage = new Stage();

@@ -466,7 +466,8 @@ public class CodeEditorFeaturesTest {
         onFx(() -> {
             var project = new RailroadProject(directory, "Editor features", new WritableImage(1, 1));
             var config = new CodeEditorConfig("json", null, null, null, null, null);
-            try (var editor = new JsonCodeEditorPane(project, DocumentId.create(), file, config)) {
+            try (var editor = new JsonCodeEditorPane(project, DocumentId.create(), file, config,
+                JsonEditorTest.schemaService(directory))) {
                 editor.moveTo(3);
                 pressEnter(editor);
                 assertEquals("  [\n      \n  ]", editor.getText());
@@ -543,7 +544,8 @@ public class CodeEditorFeaturesTest {
         onFx(() -> {
             var project = new RailroadProject(directory, "Editor features", new WritableImage(1, 1));
             var config = new CodeEditorConfig("json", null, null, null, null, null);
-            try (var editor = new JsonCodeEditorPane(project, DocumentId.create(), file, config)) {
+            try (var editor = new JsonCodeEditorPane(project, DocumentId.create(), file, config,
+                JsonEditorTest.schemaService(directory))) {
                 String selected = "\"selected\"";
                 int start = source.indexOf(selected);
                 editor.selectRange(start, start + selected.length());

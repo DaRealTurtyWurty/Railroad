@@ -178,6 +178,70 @@ public class JsonTreeParserTest {
         }
     }
 
+    @Test
+    public void findsNoErrorInValidJson() {
+        for (String text : List.of("", " \n ", "{}", "[]", " {\"a\": [1, {\"b\": null}], \"c\": \"\"} \n", "\"a\"",
+            "[0, -1, 1.5, 10e3, -0.5E-2, 1e+1, true, false, null]", "\"\\\"\\\\\\/\\b\\f\\n\\r\\t\\u00E9\"")) {
+            assertNull(JsonTreeParser.findError(text), text);
+        }
+    }
+
+    @Test
+    public void findsMissingAndExtraPunctuation() {
+        assertError("Expected a comma", "{\"a\": 1 <\">b\": 2}");
+        assertError("Expected a comma", "[1 <2>]");
+        assertError("Unexpected comma", "{\"a\": 1<,>\n}");
+        assertError("Unexpected comma", "[1<,>]");
+        assertError("Unexpected comma", "[<,>1]");
+        assertError("Expected a value", "[1,<,>2]");
+        assertError("Expected a colon", "{\"a\" <1>}");
+    }
+
+    @Test
+    public void findsMissingNamesAndValues() {
+        assertError("Expected a property name in quotes", "{<a>: 1}");
+        assertError("Expected a value", "{\"a\": <}>");
+        assertError("Expected a value", "<}>");
+        assertError("Expected a value before the next property", "{\"a\": <\"b\">: 1}");
+        assertError("Expected the end of the file", "{} <x>");
+    }
+
+    @Test
+    public void findsInvalidValues() {
+        for (String word : List.of("tru", "True", "01", "1.", ".5", "+1", "NaN", "//")) {
+            assertError("'" + word + "' is not a valid value", "{\"a\": <" + word + ">}");
+        }
+
+        assertError("Invalid escape", "\"a<\\q>\"");
+        assertError("Invalid escape", "\"<\\u>12\"");
+        assertError("Invalid escape", "\"<\\u>00xy\"");
+    }
+
+    @Test
+    public void findsUnclosedStringsAndContainers() {
+        assertError("Missing closing quote", "{\"a\": <\"b>\n}");
+        assertError("Missing closing ']'", "{\"a\": <[>1, 2}");
+        assertError("Missing closing '}'", "<{>\"a\": {\"b\": 1}");
+        assertError("Too many nested values", "[".repeat(512) + "<[>" + "]".repeat(513));
+    }
+
+    @Test
+    public void marksTheLastCharacterForErrorsAtTheEnd() {
+        assertError("Expected a colon", "{\"a<\"> \n");
+        assertError("Expected a value", "{\"a\"<:> \n");
+    }
+
+    @Test
+    public void findsOnlyTheFirstError() {
+        assertError("Expected a comma", "[1 <2>, tru, \"x");
+    }
+
+    private static void assertError(String message, String textWithMarks) {
+        String text = textWithMarks.replace("<", "").replace(">", "");
+        assertEquals(new JsonSyntaxError(textWithMarks.indexOf('<'), textWithMarks.indexOf('>') - 1, message),
+            JsonTreeParser.findError(text), text);
+    }
+
     private static String describe(String text) {
         return describe(JsonTreeParser.parse(text));
     }

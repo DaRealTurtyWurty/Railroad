@@ -1,6 +1,8 @@
 package dev.railroadide.railroad.ide.language.impl;
 
+import dev.railroadide.railroad.Services;
 import dev.railroadide.railroad.ide.completion.JsonCompletionProvider;
+import dev.railroadide.railroad.ide.diagnostics.JsonDiagnosticsProvider;
 import dev.railroadide.railroad.ide.language.BaseLanguageSupport;
 import dev.railroadide.railroad.ide.language.EditorOpenView;
 import dev.railroadide.railroad.ide.language.LanguageCapabilities;
@@ -15,9 +17,10 @@ import dev.railroadide.railroad.plugin.spi.dto.Project;
 import java.nio.file.Path;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
 
 /**
- * Provides JSON text editing with syntax highlighting, and completion in Minecraft files.
+ * Provides JSON text editing with syntax highlighting and errors, and completion and warnings in Minecraft files.
  */
 public final class JsonLanguageSupport extends BaseLanguageSupport {
     /**
@@ -28,22 +31,13 @@ public final class JsonLanguageSupport extends BaseLanguageSupport {
     }
 
     @Override
-    public LanguageSession openSession(LanguageSessionContext context) {
-        Project project = context.services().find(LanguageCapabilities.PROJECT).orElse(null);
-        return new LanguageSession(CapabilityRegistry.builder()
-            .add(LanguageCapabilities.HIGHLIGHTING, JsonSyntaxHighlighting::computeHighlighting)
-            .add(SstCapabilities.COMPLETION, new JsonCompletionProvider(
-                file -> project == null ? Optional.empty() : FileSchema.find(project, file)))
-            .build());
-    }
-
-    @Override
     public EditorOpenView open(Project project, DocumentId documentId, Path file) {
         var editor = new JsonCodeEditorPane(
             project,
             documentId,
             file,
-            CodeEditorConfig.fromLanguageSupport(project, file, this, JsonSyntaxHighlighting::computeHighlighting));
+            CodeEditorConfig.fromLanguageSupport(project, file, this, JsonSyntaxHighlighting::computeHighlighting),
+            Services.MINECRAFT_SCHEMAS);
         return new EditorOpenView(
             editor,
             editor,
@@ -51,7 +45,20 @@ public final class JsonLanguageSupport extends BaseLanguageSupport {
     }
 
     @Override
+    public LanguageSession openSession(LanguageSessionContext context) {
+        Project project = context.services().find(LanguageCapabilities.PROJECT).orElse(null);
+        Function<Path, Optional<FileSchema>> schemas = file -> project == null
+            ? Optional.empty()
+            : FileSchema.find(project, file);
+        return new LanguageSession(CapabilityRegistry.builder()
+            .add(LanguageCapabilities.HIGHLIGHTING, JsonSyntaxHighlighting::computeHighlighting)
+            .add(SstCapabilities.COMPLETION, new JsonCompletionProvider(schemas))
+            .add(SstCapabilities.DIAGNOSTICS, new JsonDiagnosticsProvider(schemas))
+            .build());
+    }
+
+    @Override
     public Set<CapabilityKey<?>> supportedCapabilities() {
-        return Set.of(LanguageCapabilities.HIGHLIGHTING, SstCapabilities.COMPLETION);
+        return Set.of(LanguageCapabilities.HIGHLIGHTING, SstCapabilities.COMPLETION, SstCapabilities.DIAGNOSTICS);
     }
 }
