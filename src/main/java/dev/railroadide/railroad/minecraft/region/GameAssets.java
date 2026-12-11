@@ -18,18 +18,18 @@ import java.util.zip.ZipFile;
  * Reads the files of Minecraft and of the mods in a project as if they were in one place.
  */
 public final class GameAssets implements AutoCloseable {
-    private final ZipFile jar;
+    private final @Nullable ZipFile jar;
     private final List<Path> folders;
 
     /**
      * Opens a client jar, which stays open until {@link #close()} is called.
      *
-     * @param jar client jar to read
+     * @param jar client jar to read, or null to use just the project resources
      * @param folders resource folders of mods, which are searched before the jar because mods can replace its files
      * @throws IOException if the jar cannot be opened
      */
-    public GameAssets(Path jar, List<Path> folders) throws IOException {
-        this.jar = new ZipFile(jar.toFile());
+    public GameAssets(@Nullable Path jar, List<Path> folders) throws IOException {
+        this.jar = jar == null ? null : new ZipFile(jar.toFile());
         this.folders = List.copyOf(folders);
     }
 
@@ -46,6 +46,9 @@ public final class GameAssets implements AutoCloseable {
             if (Files.isRegularFile(file))
                 return Files.newInputStream(file);
         }
+
+        if (jar == null)
+            return null;
 
         ZipEntry entry = jar.getEntry(path);
         return entry == null ? null : jar.getInputStream(entry);
@@ -69,6 +72,8 @@ public final class GameAssets implements AutoCloseable {
 
     @Override
     public void close() throws IOException {
-        jar.close();
+        if (jar != null) {
+            jar.close();
+        }
     }
 }

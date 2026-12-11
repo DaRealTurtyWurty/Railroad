@@ -202,8 +202,8 @@ public class JsonResourcePaneTest {
         openRecipe();
         Node view = onFx(() -> items().getLast());
 
-        for (String[] change : new String[][]{{"{\"type\": \"blasting\"}", "blasting"}, {"", ""},
-            {"{\"type\": \"smok", "smok"}, {"[]", ""}}) {
+        for (String[] change : new String[][]{{"{\"type\": \"blasting\"}", "blasting"}, {"", "No recipe type found"},
+            {"{\"type\": \"smok", "smok"}, {"[]", "No recipe type found"}}) {
             onFx(() -> {
                 editor.replaceText(change[0]);
                 return null;

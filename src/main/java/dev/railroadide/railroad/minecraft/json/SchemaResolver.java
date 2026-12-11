@@ -40,6 +40,13 @@ public final class SchemaResolver {
     }
 
     /**
+     * Returns the Minecraft release ID used to resolve this file's schema.
+     */
+    public String release() {
+        return release;
+    }
+
+    /**
      * Lists the named properties that an object can have. If the object can take several forms, this includes the
      * properties of each of them, so a name can occur more than once.
      *
