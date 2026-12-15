@@ -208,7 +208,9 @@ public class CodeEditorSignatureRequestTest {
             });
 
             assertEquals(caret, fixture.nextRequest().caret());
-            awaitRequests(editor.featureRequests);
+            // A fast provider can finish before the debounced FX edit attaches its publication callback.
+            // Finish that FX turn before waiting for the scheduler and checking the popup on the next turn.
+            awaitRequests(onFx(() -> editor.featureRequests));
             onFx(() -> {
                 assertTrue(editor.signaturePopup.isShowing());
                 editor.insertText(caret, "x");
@@ -216,7 +218,7 @@ public class CodeEditorSignatureRequestTest {
             });
 
             fixture.nextRequest();
-            awaitRequests(editor.featureRequests);
+            awaitRequests(onFx(() -> editor.featureRequests));
             onFx(() -> {
                 assertTrue(editor.signaturePopup.isShowing(), "Hints opened by the parenthesis follow the call");
                 return null;

@@ -134,6 +134,8 @@ dependencies {
     implementation 'org.apache.xmlgraphics:batik-transcoder:1.19'
     implementation 'io.github.raghul-tech:javafx-markdown-preview-all:1.0.3'
     implementation 'org.joml:joml:1.10.8'
+    implementation 'dev.railroadide:model-renderer-javafx:1.0.0'
+    implementation 'org.vineflower:vineflower:1.12.0'
     implementation 'com.google.guava:guava:33.5.0-jre'
     implementation 'org.apache.maven:maven-core:4.0.0-rc-4'
     implementation 'org.apache.maven:maven-settings:4.0.0-rc-4'

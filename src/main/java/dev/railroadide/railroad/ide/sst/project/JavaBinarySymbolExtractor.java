@@ -127,8 +127,12 @@ public final class JavaBinarySymbolExtractor {
                 : JavaSymbolIds.type(stub.enclosingClassName()),
             new SymbolSignature(typeParameters(stub.typeParameters(), types), List.of(), null, List.of()),
             types.resolved(fullName), stub.modifiers(), stub.annotations(), location, alternates, types));
+        Set<String> fieldNames = new HashSet<>();
         for (FieldStub field : stub.fields()) {
             check.run();
+            if (!fieldNames.add(field.name()))
+                continue;
+
             declarations.add(descriptor(JavaSymbolIds.field(owner, field.name()), JavaSymbolKind.FIELD, field.name(),
                 fullName + "#" + field.name(), owner, null, types.type(field.type()), field.modifiers(),
                 field.annotations(), location, alternates, types));

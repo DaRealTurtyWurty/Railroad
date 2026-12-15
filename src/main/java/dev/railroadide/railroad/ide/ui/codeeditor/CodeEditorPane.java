@@ -57,6 +57,7 @@ import javafx.scene.text.TextFlow;
 import javafx.stage.Popup;
 import javafx.stage.PopupWindow;
 import javafx.stage.Screen;
+import org.apache.commons.text.StringEscapeUtils;
 import org.fxmisc.flowless.VirtualFlow;
 import org.fxmisc.richtext.CharacterHit;
 import org.fxmisc.richtext.CodeArea;
@@ -98,11 +99,13 @@ public class CodeEditorPane extends TextEditorPane {
     protected final @Nullable RenameProvider renameProvider;
     protected final @Nullable CodeActionProvider codeActionProvider;
     protected final @Nullable HoverProvider hoverProvider;
+    private final @Nullable EvaluationProvider evaluationProvider;
 
     protected final SstScheduler.Scope featureRequests = SstScheduler.shared().newScope();
     private static final Duration INTERACTIVE_BUDGET = Duration.ofSeconds(2);
     private static final Duration COMPLETION_BUDGET = Duration.ofSeconds(8);
     private static final Duration NAVIGATION_BUDGET = Duration.ofSeconds(15);
+    private static final Duration EVALUATION_BUDGET = Duration.ofSeconds(8);
     private static final double NAVIGATION_CHOICE_HEIGHT = 36;
     private static final Duration HIGHLIGHT_BUDGET = Duration.ofSeconds(5);
     private static final Duration DIAGNOSTICS_BUDGET = Duration.ofSeconds(30);
@@ -181,6 +184,9 @@ public class CodeEditorPane extends TextEditorPane {
 
     private @Nullable CancellationTokenSource activeNavigationCancellation;
     private @Nullable FeatureRequestContext activeNavigationContext;
+    private @Nullable CancellationTokenSource activeEvaluation;
+    private long evaluationRevision;
+    private boolean showingEvaluation;
     private final Popup navigationPopup = new Popup();
     private @Nullable PendingNavigation activeNavigationChoices;
     private @Nullable String activeNavigationMessage;
@@ -232,6 +238,7 @@ public class CodeEditorPane extends TextEditorPane {
         this.renameProvider = config.renameProvider();
         this.codeActionProvider = config.codeActionProvider();
         this.hoverProvider = config.hoverProvider();
+        this.evaluationProvider = config.evaluationProvider();
         this.editorFeatures = config.editorFeatures() != null ? config.editorFeatures() : EditorFeatures.DEFAULT;
         this.codeActions = codeActionProvider == null
             ? null
@@ -248,6 +255,7 @@ public class CodeEditorPane extends TextEditorPane {
         navigationPopup.setOnHidden(_ -> {
             activeNavigationChoices = null;
             activeNavigationMessage = null;
+            showingEvaluation = false;
         });
 
         signaturePopup.setAutoHide(false);
@@ -275,6 +283,7 @@ public class CodeEditorPane extends TextEditorPane {
             invalidateHighlightRequest();
             invalidateDiagnosticsRequest();
             invalidateNavigationRequest();
+            invalidateEvaluation();
             invalidateRenameRequest();
             if (activeRenameDialog == null) {
                 discardInlineRename();
@@ -305,6 +314,7 @@ public class CodeEditorPane extends TextEditorPane {
         KeybindHandler.registerCapture(KeybindContexts.of(KEYBIND_CONTEXT), this);
 
         installNavigation();
+        installEvaluation();
         installRename();
         installCodeActions();
         installContextMenu();
@@ -613,6 +623,7 @@ public class CodeEditorPane extends TextEditorPane {
         invalidateHighlightRequest();
         invalidateDiagnosticsRequest();
         invalidateNavigationRequest();
+        invalidateEvaluation();
         invalidateRenameRequest();
         if (activeRenameDialog != null) {
             activeRenameDialog.close();
@@ -647,6 +658,7 @@ public class CodeEditorPane extends TextEditorPane {
         invalidateHighlightRequest();
         invalidateDiagnosticsRequest();
         invalidateNavigationRequest();
+        invalidateEvaluation();
         invalidateCodeActions();
         hideAutoComplete();
         hideSignatureHelp();
@@ -672,6 +684,11 @@ public class CodeEditorPane extends TextEditorPane {
         WorkspaceSnapshot latest = captureFeatureWorkspace();
         WorkspaceSnapshot previous = observedWorkspace;
         observedWorkspace = latest;
+        if ((activeEvaluation != null || showingEvaluation)
+            && (latest == null || evaluationRevision != latest.revision())) {
+            invalidateEvaluation();
+        }
+
         if (previous == null || latest == null)
             return;
 
@@ -725,6 +742,141 @@ public class CodeEditorPane extends TextEditorPane {
         return latest.documents().equals(workspace.documents())
             && latest.configuration().equals(workspace.configuration());
     }
+
+    // region Evaluation
+
+    private void installEvaluation() {
+        if (evaluationProvider == null)
+            return;
+
+        selectionProperty().addListener((_, _, _) -> invalidateEvaluation());
+        sceneProperty().addListener((_, _, scene) -> {
+            if (scene == null) {
+                invalidateEvaluation();
+            }
+        });
+
+        addEventFilter(KeyEvent.KEY_PRESSED, event -> {
+            if (event.getCode() == KeyCode.ESCAPE && activeEvaluation != null) {
+                invalidateEvaluation();
+                event.consume();
+            }
+        });
+    }
+
+    /**
+     * @return whether an evaluator is available for the current non-empty selection
+     */
+    public boolean canEvaluateSelection() {
+        return evaluationProvider != null && !codeEditorClosed && !providerLifetime.isCancellationRequested()
+            && getDocumentStore() != null && getSelection().getLength() > 0;
+    }
+
+    /**
+     * Evaluates the selected expression on explicit request, without editing the document.
+     */
+    public void evaluateSelection() {
+        if (!canEvaluateSelection() || evaluationProvider == null)
+            return;
+
+        invalidateEvaluation();
+        invalidateNavigationRequest();
+        WorkspaceSnapshot workspace = captureFeatureWorkspace();
+        if (workspace == null
+            || !(workspace.document(documentId).orElse(null) instanceof TextDocumentSnapshot snapshot)
+            || !snapshot.text().equals(getText()))
+            return;
+
+        IndexRange selection = getSelection();
+        var range = new TextRange(selection.getStart(), selection.getEnd());
+        var cancellation = new CancellationTokenSource(providerLifetime);
+        var context = new FeatureRequestContext(workspace, snapshot, cancellation.token(),
+            Deadline.after(EVALUATION_BUDGET));
+        activeEvaluation = cancellation;
+        evaluationRevision = workspace.revision();
+        featureRequests.submit("evaluation", RequestPriority.NAVIGATION, context, cancellation,
+            () -> ProviderExecutor.shared().execute(snapshot.languageId() + ":evaluation", context,
+                EVALUATION_BUDGET, () -> evaluationProvider.evaluate(context, range)))
+            .whenCompleteAsync((result, failure) -> {
+                if (activeEvaluation != cancellation)
+                    return;
+
+                activeEvaluation = null;
+                if (!canEvaluateSelection() || context.cancellationToken().isCancellationRequested()
+                    || !selection.equals(getSelection()) || !snapshot.text().equals(getText())
+                    || !workspace.equals(captureFeatureWorkspace()))
+                    return;
+
+                String message;
+                if (failure instanceof DeadlineExceededException || context.deadline().isExpired()) {
+                    message = L18n.localize("railroad.editor.evaluation.timed_out");
+                } else if (failure instanceof CancellationException)
+                    return;
+                else if (failure != null) {
+                    Railroad.LOGGER.error("Failed to evaluate selection", failure);
+                    message = L18n.localize("railroad.editor.evaluation.failed");
+                } else if (result != null && result.belongsTo(context)) {
+                    message = evaluationMessage(result.value(), workspace);
+                } else
+                    return;
+
+                showNavigationMessage(message);
+                showingEvaluation = true;
+            }, Platform::runLater);
+    }
+
+    private void invalidateEvaluation() {
+        if (activeEvaluation != null) {
+            activeEvaluation.cancel();
+            activeEvaluation = null;
+            featureRequests.cancel("evaluation");
+        }
+
+        if (showingEvaluation) {
+            hideNavigationPopup();
+        }
+    }
+
+    private static String evaluationMessage(@Nullable EvaluationResult result, WorkspaceSnapshot workspace) {
+        if (result instanceof EvaluationResult.Value value) {
+            if (value.value() == null && value.type().equals("null"))
+                return "null";
+
+            if (value.type().equals("void"))
+                return "void";
+
+            String display = switch (value.value()) {
+                case EvaluationResult.Preview preview -> preview.text();
+                case String text -> "\"" + StringEscapeUtils.escapeJava(text) + "\"";
+                case Character ch -> "'" + StringEscapeUtils.escapeJava(ch.toString()).replace("'", "\\'") + "'";
+                case null -> "null";
+                default -> value.value().toString();
+            };
+
+            return value.type() + " " + display;
+        }
+
+        if (!(result instanceof EvaluationResult.Failure failure))
+            return L18n.localize("railroad.editor.evaluation.failed");
+
+        String reason = L18n.localize("railroad.editor.evaluation." + failure.kind().name().toLowerCase(Locale.ROOT));
+        String message = reason + " — " + failure.message();
+        Location.TextLocation location = failure.location();
+        if (location == null
+            || !(workspace.document(location.documentId()).orElse(null) instanceof TextDocumentSnapshot source))
+            return message;
+
+        try {
+            location.validateAgainst(source);
+            String name = source.uri().fileName().orElse(source.uri().toString());
+            return message + "\n" + name + ":" + (location.line() + 1) + ":" + (location.column() + 1);
+        } catch (IllegalArgumentException | IndexOutOfBoundsException exception) {
+            Railroad.LOGGER.warn("Evaluation provider returned an invalid location", exception);
+            return message;
+        }
+    }
+
+    // endregion
 
     // region Navigation
 
@@ -822,6 +974,7 @@ public class CodeEditorPane extends TextEditorPane {
     }
 
     private void requestNavigation(NavigationKind kind) {
+        invalidateEvaluation();
         invalidateNavigationRequest();
 
         NavigationProvider provider = navigationProvider;
@@ -979,6 +1132,8 @@ public class CodeEditorPane extends TextEditorPane {
 
     private void showNavigationMessage(String message) {
         var label = new Label(message);
+        label.setWrapText(true);
+        label.setMaxSize(540, 240);
         label.getStyleClass().add("navigation-message");
         showNavigationPopup(label);
         activeNavigationMessage = message;
@@ -1001,6 +1156,7 @@ public class CodeEditorPane extends TextEditorPane {
     private void hideNavigationPopup() {
         activeNavigationChoices = null;
         activeNavigationMessage = null;
+        showingEvaluation = false;
         navigationPopup.hide();
         navigationPopup.getContent().clear();
     }
@@ -1030,7 +1186,7 @@ public class CodeEditorPane extends TextEditorPane {
     }
 
     /**
-     * Returns the message shown after a navigation request found no target.
+     * Returns the current editor message, including evaluation results and navigation failures.
      *
      * @return visible message, or {@code null} when none is shown
      */
@@ -1527,7 +1683,12 @@ public class CodeEditorPane extends TextEditorPane {
             menuItem(Commands.FIND_USAGES, navigation),
             new SeparatorMenuItem(),
             menuItem(Commands.SHOW_CODE_ACTIONS, navigation),
-            menuItem(Commands.RENAME, navigation),
+            menuItem(Commands.RENAME, navigation));
+        if (evaluationProvider != null) {
+            menu.getItems().add(menuItem(Commands.EVALUATE_SELECTION, navigation));
+        }
+
+        menu.getItems().addAll(
             new SeparatorMenuItem(),
             menuItem(EditCommands.CUT, editing),
             menuItem(EditCommands.COPY, editing),

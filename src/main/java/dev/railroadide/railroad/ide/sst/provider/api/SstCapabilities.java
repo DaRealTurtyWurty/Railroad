@@ -10,6 +10,11 @@ import dev.railroadide.railroad.ide.signature.SignatureHelpProvider;
  */
 public final class SstCapabilities {
     /**
+     * Evaluates an expression selected by the user.
+     */
+    public static final CapabilityKey<EvaluationProvider> EVALUATION = new CapabilityKey<>("railroad:evaluation",
+        EvaluationProvider.class);
+    /**
      * Reports versioned diagnostics for captured documents.
      */
     public static final CapabilityKey<DiagnosticsProvider> DIAGNOSTICS = new CapabilityKey<>("railroad:diagnostics",

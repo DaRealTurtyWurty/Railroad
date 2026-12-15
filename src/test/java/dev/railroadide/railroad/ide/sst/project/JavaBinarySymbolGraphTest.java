@@ -324,8 +324,8 @@ public class JavaBinarySymbolGraphTest {
 
     @Test
     public void usagesLookUpOnlyTheRequestedOwnerAndGraphsFollowSourceReferences() {
-        Map<String, ClassStub> stubs = new HashMap<String, ClassStub>();
-        Map<String, Path> origins = new HashMap<String, Path>();
+        Map<String, ClassStub> stubs = new HashMap<>();
+        Map<String, Path> origins = new HashMap<>();
         for (String name : List.of("Base", "Child", "Unused", "Shadow", "BinaryChild")) {
             var writer = new ClassWriter(0);
             String parent = switch (name) {
@@ -487,6 +487,26 @@ public class JavaBinarySymbolGraphTest {
         assertTrue(ids.contains(JavaSymbolIds.method(owner, "normal", List.of("int"))));
         assertFalse(ids.contains(JavaSymbolIds.method(owner, "invoke", List.of("int"))));
         assertEquals(ids.size(), new HashSet<>(ids).size());
+    }
+
+    @Test
+    public void fieldsSharingANameKeepTheFirstDeclaration() {
+        var writer = new ClassWriter(0);
+        writer.visit(Opcodes.V17, Opcodes.ACC_PUBLIC, "sample/SharedNames", null, "java/lang/Object", null);
+        writer.visitField(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "LAYER", "Ljava/lang/String;", null, null)
+            .visitEnd();
+        writer.visitField(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "LAYER", "Ljava/util/List;", null, null).visitEnd();
+        writer.visitEnd();
+        var stub = ClassStubParser.parse(new ClassReader(writer.toByteArray()));
+        var shard = JavaBinarySymbolExtractor.extract(stub, DocumentUri.virtual("binary", "SharedNames.class"),
+            Map.of(), () -> {
+            });
+
+        SymbolId field = JavaSymbolIds.field(JavaSymbolIds.type("sample.SharedNames"), "LAYER");
+        List<SymbolDescriptor> fields = shard.declarations().stream()
+            .filter(declaration -> declaration.id().equals(field)).toList();
+        assertEquals(1, fields.size());
+        assertEquals(JavaSymbolIds.type("java.lang.String"), fields.getFirst().declaredType().target());
     }
 
     @Test

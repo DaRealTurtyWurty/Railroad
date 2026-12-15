@@ -282,7 +282,7 @@ public class JsonEditorTest {
                 new RailroadProject(directory, "JSON completion", new WritableImage(1, 1)), DocumentId.create(), file,
                 new CodeEditorConfig("json", provider,
                     new JsonDiagnosticsProvider(_ -> Optional.ofNullable(checkedSchema.get())),
-                    null, null, null, null, new JsonHoverProvider(_ -> Optional.of(SCHEMA)), null, null,
+                    null, null, null, null, new JsonHoverProvider(_ -> Optional.of(SCHEMA)), null, null, null,
                     CancellationToken.none()),
                 schemas);
             store.publishBacking(editor.captureSnapshot());

@@ -29,6 +29,16 @@
    git pull
    ```
 
+### Java model preview
+
+Railroad uses `dev.railroadide:model-renderer-javafx:1.0.0` and its core module. Gradle checks Maven Local before
+Railroad Maven. To install the modules locally, run this from the `1.0.0` checkout of RailroadModelRenderer, then reload
+the Railroad Gradle project.
+
+```sh
+./gradlew :core:publishToMavenLocal :javafx:publishToMavenLocal
+```
+
 ---
 
 ### Using IntelliJ IDEA (Recommended)

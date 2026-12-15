@@ -1161,8 +1161,8 @@ public final class JavaGreenParser {
             children.add(missingToken(JavaTokenType.IDENTIFIER));
         }
 
-        if (matchSignificant(JavaTokenType.OPEN_PAREN, children)) {
-            consumeParenthesizedTail(children);
+        if (peekSignificantType() == JavaTokenType.OPEN_PAREN) {
+            children.add(parseArgumentList());
         }
 
         if (peekSignificantType() == JavaTokenType.OPEN_BRACE) {
@@ -3289,8 +3289,13 @@ public final class JavaGreenParser {
             return greenNode(JavaSyntaxKinds.SWITCH_LABEL, children);
 
         expectSignificant(JavaTokenType.CASE_KEYWORD, children);
+        boolean allowsDefault = peekSignificantType() == JavaTokenType.NULL_LITERAL;
         children.add(parseSwitchCaseItem());
         while (matchSignificant(JavaTokenType.COMMA, children)) {
+            if (allowsDefault && matchSignificant(JavaTokenType.DEFAULT_KEYWORD, children))
+                break;
+
+            allowsDefault = false;
             children.add(parseSwitchCaseItem());
         }
 

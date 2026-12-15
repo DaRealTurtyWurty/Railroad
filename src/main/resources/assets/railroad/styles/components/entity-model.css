@@ -1,0 +1,47 @@
+.entity-model {
+    -fx-background-color: -color-bg-default;
+}
+
+.entity-model > .split-pane {
+    -fx-background-insets: 0;
+    -fx-padding: 0;
+}
+
+.entity-model-toolbar {
+    -fx-alignment: center-left;
+    -fx-spacing: 8;
+}
+
+.entity-model-controls {
+    -fx-spacing: 12;
+    -fx-padding: 6 10 2 10;
+}
+
+.entity-model-status {
+    -fx-padding: 0 10 6 10;
+    -fx-text-fill: -color-fg-muted;
+}
+
+.entity-model-status:error {
+    -fx-text-fill: -color-danger-fg;
+}
+
+.entity-render-state {
+    -fx-padding: 4 10 8 10;
+}
+
+.entity-state-fields {
+    -fx-padding: 6 8;
+}
+
+.entity-state-fields .text-field:invalid {
+    -fx-border-color: -color-danger-fg;
+}
+
+.entity-model-choice {
+    -fx-max-width: 320;
+}
+
+.entity-model-control .slider {
+    -fx-min-width: 28;
+}

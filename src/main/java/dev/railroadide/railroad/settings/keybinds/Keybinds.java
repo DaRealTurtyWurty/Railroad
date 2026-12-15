@@ -273,6 +273,11 @@ public class Keybinds {
     public static final Keybind SHOW_CODE_ACTIONS = registerCodeEditorCommand(Commands.SHOW_CODE_ACTIONS);
 
     /**
+     * Evaluates the selected expression.
+     */
+    public static final Keybind EVALUATE_SELECTION = registerCodeEditorCommand(Commands.EVALUATE_SELECTION);
+
+    /**
      * Shows the parameters of the call at the caret.
      */
     public static final Keybind PARAMETER_INFO = registerCodeEditorCommand(Commands.PARAMETER_INFO);
@@ -394,6 +399,7 @@ public class Keybinds {
         FIND_USAGES.resetKeys();
         RENAME.resetKeys();
         SHOW_CODE_ACTIONS.resetKeys();
+        EVALUATE_SELECTION.resetKeys();
         PARAMETER_INFO.resetKeys();
         DELETE_PREVIOUS_WORD_ON_LINE.resetKeys();
         TOGGLE_LINE_COMMENT.resetKeys();

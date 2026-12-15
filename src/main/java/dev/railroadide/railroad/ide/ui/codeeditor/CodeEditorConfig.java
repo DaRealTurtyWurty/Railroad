@@ -9,6 +9,7 @@ import dev.railroadide.railroad.ide.language.LanguageSupportRegistry;
 import dev.railroadide.railroad.ide.signature.SignatureHelpProvider;
 import dev.railroadide.railroad.ide.sst.document.api.DocumentUri;
 import dev.railroadide.railroad.ide.sst.provider.api.CodeActionProvider;
+import dev.railroadide.railroad.ide.sst.provider.api.EvaluationProvider;
 import dev.railroadide.railroad.ide.sst.provider.api.NavigationProvider;
 import dev.railroadide.railroad.ide.sst.provider.api.RenameProvider;
 import dev.railroadide.railroad.ide.sst.provider.api.SstCapabilities;
@@ -31,6 +32,7 @@ import dev.railroadide.railroad.ide.sst.provider.api.LanguageSession;
  * @param renameProvider rename service, or null when unavailable
  * @param codeActionProvider code action service, or null when unavailable
  * @param hoverProvider description service for the text under the mouse, or null when unavailable
+ * @param evaluationProvider selected expression evaluator, or null when unavailable
  * @param highlightingProvider syntax style provider, or null when unavailable
  * @param editorFeatures language-specific editor decorations and typing rules, or null for the defaults
  * @param providerLifetime cancellation token invalidating providers and their unpublished results on unload
@@ -44,13 +46,14 @@ public record CodeEditorConfig(
     @Nullable RenameProvider renameProvider,
     @Nullable CodeActionProvider codeActionProvider,
     @Nullable HoverProvider hoverProvider,
+    @Nullable EvaluationProvider evaluationProvider,
     @Nullable SyntaxHighlightingProvider highlightingProvider,
     @Nullable EditorFeatures editorFeatures,
     CancellationToken providerLifetime
 ) {
     /**
-     * Creates configuration for directly owned providers with no external unload lifetime, rename, code action or
-     * hover service, or editor features.
+     * Creates configuration for directly owned providers without an external unload lifetime, rename, code
+     * actions, hover, evaluation or editor features.
      *
      * @param languageId identifier of the document language
      * @param completionProvider completion service, or null to disable completion
@@ -68,11 +71,11 @@ public record CodeEditorConfig(
         @Nullable SyntaxHighlightingProvider highlightingProvider
     ) {
         this(languageId, completionProvider, diagnosticsProvider, signatureHelpProvider, navigationProvider, null,
-            null, null, highlightingProvider, null, CancellationToken.none());
+            null, null, null, highlightingProvider, null, CancellationToken.none());
     }
 
     /**
-     * Creates configuration without rename, code action or hover services or editor features.
+     * Creates configuration without rename, code actions, hover, evaluation or editor features.
      *
      * @param languageId identifier of the document language
      * @param completionProvider completion service, or null to disable completion
@@ -92,7 +95,7 @@ public record CodeEditorConfig(
         CancellationToken providerLifetime
     ) {
         this(languageId, completionProvider, diagnosticsProvider, signatureHelpProvider, navigationProvider, null,
-            null, null, highlightingProvider, null, providerLifetime);
+            null, null, null, highlightingProvider, null, providerLifetime);
     }
 
     /**
@@ -106,6 +109,7 @@ public record CodeEditorConfig(
      * @param renameProvider rename service, or null when unavailable
      * @param codeActionProvider code action service, or null when unavailable
      * @param hoverProvider description service for the text under the mouse, or null when unavailable
+     * @param evaluationProvider selected expression evaluator, or null when unavailable
      * @param highlightingProvider syntax style provider, or null when unavailable
      * @param editorFeatures language-specific editor decorations and typing rules, or null for the defaults
      * @param providerLifetime external lifetime shared with captured requests
@@ -176,6 +180,7 @@ public record CodeEditorConfig(
             renameProvider,
             codeActionProvider,
             session.capability(SstCapabilities.HOVER).orElse(null),
+            session.capability(SstCapabilities.EVALUATION).orElse(null),
             highlightingProvider,
             session.capability(LanguageCapabilities.EDITOR_FEATURES).orElse(null),
             session.cancellationToken());

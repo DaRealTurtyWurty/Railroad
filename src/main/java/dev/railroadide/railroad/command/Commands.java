@@ -420,6 +420,16 @@ public final class Commands {
         new KeybindData(KeyCode.ENTER, new KeyCombination.Modifier[]{KeyCombination.ALT_DOWN}));
 
     /**
+     * Evaluates the selected expression in the captured workspace.
+     */
+    public static final Command<CodeEditorPane> EVALUATE_SELECTION = CommandRegistry.action(
+        "railroad:evaluate_selection",
+        "railroad.menu.code.evaluate_selection",
+        CodeEditorPane.class,
+        CodeEditorPane::canEvaluateSelection,
+        CodeEditorPane::evaluateSelection);
+
+    /**
      * Shows the parameters of the call at the caret.
      */
     public static final Command<CodeEditorPane> PARAMETER_INFO = registerCodeEditorCommand(
